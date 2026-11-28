@@ -2,6 +2,8 @@
 
 This adapter is a local integration experiment. It does not change the default Gemini provider or any deployment configuration.
 
+The latest real loopback API/model and fixture-backed browser acceptance is recorded in [`EDISON_LIVE_ACCEPTANCE_2026-11-28.md`](./EDISON_LIVE_ACCEPTANCE_2026-11-28.md). Its optional runner is [`tools/edison-live-acceptance.mjs`](../tools/edison-live-acceptance.mjs).
+
 ## Run
 
 Start Edison on `127.0.0.1:8765`, then serve HearLens from a loopback origin allowed in Edison’s local resource configuration. The development origin is `http://localhost:8080`:
