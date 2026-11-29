@@ -3,13 +3,13 @@ import {
   browserSpeechSupported,
 } from "./providers/browser-speech.js?v=20261128-edison-dispose-body1";
 import { GeminiLiveTranscribeProvider } from
-  "./providers/gemini-live-transcribe.js?v=20261128-edison-dispose-body1";
+  "./providers/gemini-live-transcribe.js?v=20261129-edison-input-vad1";
 import { GoogleCloudStreamingProvider } from
-  "./providers/google-cloud-streaming.js?v=20261128-edison-dispose-body1";
+  "./providers/google-cloud-streaming.js?v=20261129-edison-input-vad1";
 import { EdisonLocalAsrProvider } from
-  "./providers/edison-local-asr.mjs?v=20261128-edison-dispose-body1";
+  "./providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
 export { validateEdisonLocalSelection } from
-  "./providers/edison-local-asr.mjs?v=20261128-edison-dispose-body1";
+  "./providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
 
 export const STT_PROVIDER_IDS = Object.freeze({
   AUTO: "auto",
@@ -47,6 +47,7 @@ export function createSttProvider({
   edisonUrl = "http://127.0.0.1:8765",
   edisonModel = "breeze-asr-26-q5",
   edisonLanguageMode = "zh",
+  inputDeviceId = "",
   inputGain = 1,
   inputMode = "adaptive",
   captureMode = "raw",
@@ -107,6 +108,11 @@ export function createSttProvider({
       model: edisonModel,
       language,
       languageMode: edisonLanguageMode,
+      inputDeviceId,
+      inputGain,
+      inputMode,
+      captureMode,
+      normalizationConfig,
       onPartial,
       onFinal,
       onStatus,

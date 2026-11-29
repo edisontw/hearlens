@@ -473,6 +473,52 @@ details > summary {
   display: none;
 }
 
+.local-asr-controls #edison-input-controls {
+  display: contents;
+}
+
+.local-asr-controls #edison-input-controls[hidden] {
+  display: none;
+}
+
+.local-asr-controls #input-level-meter {
+  display: block;
+  width: 100%;
+  min-height: 1.2rem;
+}
+
+.local-asr-controls #input-level-status {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.local-asr-controls #audio-diagnostic-playback {
+  width: 100%;
+}
+
+.input-low-level-warning {
+  color: #ffbf69 !important;
+  font-weight: 700;
+}
+
+.background-listening-option {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.4rem;
+}
+
+.background-listening-option input {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.background-listening-note {
+  margin-top: 0.3rem;
+}
+
 .local-asr-controls p {
   grid-column: 1 / -1;
   margin: 0;

@@ -1,4 +1,5 @@
-import { requestedAudioConstraints } from "./capture-profile.mjs?v=20261125-edison-local-stability2";
+import { captureAudioConstraints } from "./capture-profile.mjs?v=20261129-edison-input-vad1";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;
@@ -8,7 +9,6 @@ const SILENCE_HANGOVER_SAMPLES = Math.round(0.45 * SAMPLE_RATE);
 const PRE_ROLL_SAMPLES = Math.round(0.2 * SAMPLE_RATE);
 const OVERLAP_SAMPLES = Math.round(0.25 * SAMPLE_RATE);
 const MIN_SPEECH_SAMPLES = Math.round(0.15 * SAMPLE_RATE);
-const SPEECH_RMS_THRESHOLD = 0.012;
 const MAX_PENDING_SEGMENTS = 20;
 const LOCAL_API_REQUEST_TIMEOUT_MS = 15_000;
 const TRANSCRIPTION_REQUEST_TIMEOUT_MS = 120_000;
@@ -254,6 +254,11 @@ export class EdisonLocalAsrProvider {
     model = "breeze-asr-26-q5",
     language = "zh-TW",
     languageMode = "zh",
+    inputDeviceId = "",
+    inputMode = "adaptive",
+    inputGain = 1,
+    captureMode = "raw",
+    normalizationConfig = {},
     onPartial = () => {},
     onFinal = () => {},
     onStatus = () => {},
@@ -266,6 +271,11 @@ export class EdisonLocalAsrProvider {
     this.model = model;
     this.language = language;
     this.languageMode = languageMode;
+    this.inputDeviceId = String(inputDeviceId || "");
+    this.inputMode = inputMode === "fixed" ? "fixed" : "adaptive";
+    this.inputGain = inputGain;
+    this.captureMode = captureMode;
+    this.normalizationConfig = normalizationConfig;
     this.onPartial = onPartial;
     this.onFinal = onFinal;
     this.onStatus = onStatus;
@@ -299,6 +309,7 @@ export class EdisonLocalAsrProvider {
     this.captureStartedAt = 0;
     this.firstAudioAt = 0;
     this.lastLevelAt = 0;
+    this.audioPipeline = null;
   }
 
   debug(event, detail = "") {
@@ -357,8 +368,9 @@ export class EdisonLocalAsrProvider {
       if (modelState.status === "busy") {
         this.onStatus({ providerId: this.id, state: "processing", label: "Edison 模型已載入，GPU 目前忙碌；字幕片段會依序排隊" });
       }
+      const requestedAudio = captureAudioConstraints(this.captureMode, this.inputDeviceId);
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: requestedAudioConstraints("raw"),
+        audio: requestedAudio,
         video: false,
       });
       if (generation !== this.generation || this.stopping) {
@@ -371,6 +383,17 @@ export class EdisonLocalAsrProvider {
       this.audioTracks = streamAudioTracks?.length
         ? streamAudioTracks
         : tracks.filter(track => track.kind !== "video");
+      const captureTrack = this.audioTracks[0];
+      const trackSettings = captureTrack?.getSettings?.() ?? {};
+      const actualDeviceId = trackSettings.deviceId || "";
+      const safeTrackSettings = { ...trackSettings };
+      delete safeTrackSettings.deviceId;
+      delete safeTrackSettings.groupId;
+      this.debug("capture-settings", JSON.stringify({
+        requested: { ...requestedAudio, deviceId: Boolean(this.inputDeviceId) },
+        actual: safeTrackSettings,
+        selectedDeviceMatched: !this.inputDeviceId || actualDeviceId === this.inputDeviceId,
+      }));
       if (tracks.some(track => track.readyState === "ended")) {
         throw new Error("本機麥克風串流已中斷，請確認麥克風後重新開始。");
       }
@@ -383,14 +406,27 @@ export class EdisonLocalAsrProvider {
         return;
       }
       this.sourceNode = context.createMediaStreamSource(stream);
-      this.processorNode = context.createScriptProcessor(4096, 1, 1);
+      this.processorNode = context.createScriptProcessor(4096, 2, 1);
       this.zeroGainNode = context.createGain();
       this.zeroGainNode.gain.value = 0;
+      this.audioPipeline = createEdisonAudioPipeline({
+        inputMode: this.inputMode,
+        inputGain: this.inputGain,
+        normalizationConfig: this.normalizationConfig,
+      });
+      this.debug("input-profile", JSON.stringify(this.audioPipeline.getProfile()));
       this.processorNode.onaudioprocess = (event) => {
         if (!this.active || this.stopping) return;
-        const input = event.inputBuffer.getChannelData(0);
-        const captureInput = this.hasMutedInput() ? new Float32Array(input.length) : input;
-        const chunk = resampleLinear(captureInput, context.sampleRate);
+        const channels = [];
+        const channelCount = Math.max(1, event.inputBuffer.numberOfChannels || 1);
+        for (let channel = 0; channel < channelCount; channel += 1) {
+          channels.push(event.inputBuffer.getChannelData(channel));
+        }
+        const captureChannels = this.hasMutedInput()
+          ? channels.map(input => new Float32Array(input.length))
+          : channels;
+        const audio = this.audioPipeline.process(captureChannels, context.sampleRate, resampleLinear);
+        const chunk = audio.samples;
         if (!chunk.length) return;
         this.totalCaptureSamples += chunk.length;
         const now = Date.now();
@@ -402,11 +438,20 @@ export class EdisonLocalAsrProvider {
           void this.fail("capture-limit", "本機字幕收音已達 15 分鐘上限，請停止後重新開始。", true);
           return;
         }
-        const rms = Math.sqrt(captureInput.reduce((sum, value) => sum + value * value, 0) / Math.max(1, captureInput.length));
-        const isSpeech = rms >= SPEECH_RMS_THRESHOLD;
-        if (now - this.lastLevelAt >= 1000) {
+        const isSpeech = audio.speechActive;
+        if (now - this.lastLevelAt >= 500) {
           this.lastLevelAt = now;
-          this.debug("audio-level", `rms=${rms.toFixed(4)}`);
+          this.debug("audio-level", `raw-rms=${audio.rawRmsDbfs.toFixed(1)}dBFS` +
+            ` raw-before-dc=${audio.uncenteredRmsDbfs.toFixed(1)}dBFS` +
+            ` normalized-rms=${audio.normalizedRmsDbfs.toFixed(1)}dBFS` +
+            ` noise=${audio.noiseFloorDbfs.toFixed(1)}dBFS` +
+            ` vad-threshold=${audio.thresholdDbfs.toFixed(1)}dBFS` +
+            ` speech=${isSpeech ? 1 : 0} active=${isSpeech ? 1 : 0}` +
+            ` gain=${audio.adaptiveGain.toFixed(2)}x` +
+            ` dc=${audio.dcOffset.toFixed(5)}` +
+            ` channels=${audio.channelCount} selected=${audio.selectedChannel}` +
+            ` clipped=${audio.clippedPercent.toFixed(2)}%` +
+            (audio.calibrated ? " calibrated=1" : " calibrated=0"));
         }
 
         if (isSpeech) {
@@ -416,8 +461,9 @@ export class EdisonLocalAsrProvider {
               this.currentSamples += this.overlapPrefix.length;
               this.overlapPrefix = new Float32Array();
             } else if (this.preRoll.length) {
-              this.currentChunks.push(this.preRoll);
-              this.currentSamples += this.preRoll.length;
+              const preRoll = this.audioPipeline.normalizePreRoll(this.preRoll);
+              this.currentChunks.push(preRoll);
+              this.currentSamples += preRoll.length;
             }
             this.currentSpeechSamples = 0;
             this.silenceSamples = 0;
@@ -442,7 +488,7 @@ export class EdisonLocalAsrProvider {
               this.silenceSamples = 0;
             }
           }
-          this.preRoll = keepTail(this.preRoll, chunk, PRE_ROLL_SAMPLES);
+          this.preRoll = keepTail(this.preRoll, audio.rawSamples, PRE_ROLL_SAMPLES);
         }
       };
       this.captureStartedAt = Date.now();
@@ -642,6 +688,7 @@ export class EdisonLocalAsrProvider {
     this.fatalError = true;
     this.active = false;
     this.pendingSegments = [];
+    this.audioPipeline = null;
     this.currentChunks = [];
     this.currentSamples = 0;
     this.requestAbort?.abort();

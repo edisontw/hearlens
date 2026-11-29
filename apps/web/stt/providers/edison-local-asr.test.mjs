@@ -9,8 +9,14 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261128-edison-dispose-body1";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
+
+function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {
+  const envelope = [0.22, 0.62, 1, 0.32, 0.78, 0.12, 0.54, 0.28];
+  return Float32Array.from({ length }, (_, i) =>
+    Math.sin(i * 0.12 + phase) * amplitude * envelope[Math.floor(i / 320) % envelope.length]);
+}
 
 test("Edison endpoint matches its configured IPv4 loopback listener", () => {
   assert.equal(validateEdisonLocalEndpoint("http://127.0.0.1:8765", "http://localhost:8080/"),
@@ -325,9 +331,15 @@ test("Edison offline errors are actionable and never trigger a cloud fallback", 
 test("HearLens exposes Edison only as an opt-in batch provider and preserves Gemini AUTO", () => {
   assert.equal(resolveSttProviderId("auto", "https://example.test/token"), STT_PROVIDER_IDS.GEMINI);
   assert.equal(resolveSttProviderId("edison-local-asr", "https://example.test/token"), "edison-local-asr");
-  const provider = createSttProvider({ provider: "edison-local-asr", edisonModel: "qwen3-asr-1.7b-q8" });
+  const provider = createSttProvider({ provider: "edison-local-asr", edisonModel: "qwen3-asr-1.7b-q8",
+    inputMode: "adaptive", captureMode: "voice", inputDeviceId: "selected-device",
+    normalizationConfig: { maxGain: 4 } });
   assert.ok(provider instanceof EdisonLocalAsrProvider);
   assert.equal(provider.model, "qwen3-asr-1.7b-q8");
+  assert.equal(provider.inputMode, "adaptive");
+  assert.equal(provider.captureMode, "voice");
+  assert.equal(provider.inputDeviceId, "selected-device");
+  assert.equal(provider.normalizationConfig.maxGain, 4);
   assert.equal(validateEdisonLocalSelection({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
     languageMode: "auto", pageUrl: "http://localhost:8080/" }), "http://127.0.0.1:8765");
   assert.throws(() => validateEdisonLocalSelection({ endpoint: "http://127.0.0.1:8765", model: "unknown",
@@ -347,6 +359,9 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   let processor;
   const stoppedTracks = { count: 0 };
+  const microphone = { kind: "audio", readyState: "live", stop: () => { stoppedTracks.count += 1; },
+    getSettings: () => ({ deviceId: "private-mic-id", channelCount: 2, sampleRate: 48_000 }) };
+  let requestedConstraints;
   class FakeNode {
     connect() {}
     disconnect() {}
@@ -367,9 +382,10 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
   };
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
-    value: { mediaDevices: { getUserMedia: async () => ({
-      getTracks: () => [{ stop: () => { stoppedTracks.count += 1; } }],
-    }) } },
+    value: { mediaDevices: { getUserMedia: async constraints => {
+      requestedConstraints = constraints.audio;
+      return { getTracks: () => [microphone], getAudioTracks: () => [microphone] };
+    } } },
   });
   const requests = [];
   const previousFetch = globalThis.fetch;
@@ -383,29 +399,86 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
   };
   const finals = [];
   const statuses = [];
+  const debugEvents = [];
   try {
     const provider = new EdisonLocalAsrProvider({
       endpoint: "http://127.0.0.1:8765",
       model: "breeze-asr-26-q5",
+      inputDeviceId: "private-mic-id",
+      inputMode: "adaptive",
+      captureMode: "raw",
       onFinal: value => finals.push(value),
       onStatus: value => statuses.push(value),
+      onDebug: value => debugEvents.push(value),
     });
     await provider.start();
-    const voice = new Float32Array(4096);
-    for (let i = 0; i < voice.length; i += 1) voice[i] = Math.sin(i * 0.12) * 0.2;
+    const voice = speechLikeSamples();
     const silence = new Float32Array(4096);
-    const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+    const emit = samples => processor.onaudioprocess({ inputBuffer: {
+      numberOfChannels: 1, getChannelData: () => samples,
+    } });
     for (let i = 0; i < 4; i += 1) emit(voice);
     emit(silence);
     emit(silence);
     await provider.stop();
     assert.equal(requests.filter(item => item.url.endsWith("/v1/audio/transcriptions")).length, 1);
     assert.equal(requests.filter(item => item.url.endsWith("/api/v1/asr/status")).length, 1);
+    assert.deepEqual(requestedConstraints.deviceId, { exact: "private-mic-id" });
+    assert.equal(debugEvents.find(item => item.event === "capture-settings")?.detail.includes('"selectedDeviceMatched":true'), true);
+    assert.match(debugEvents.find(item => item.event === "input-profile")?.detail || "", /adaptive/);
     assert.equal(requests.filter(item => item.url.includes("/models/") && item.url.endsWith("/load")).length, 0);
     assert.equal(finals[0]?.text, "本機字幕測試");
     assert.ok(statuses.some(value => value.state === "processing"));
     assert.ok(statuses.some(value => value.state === "stopped"));
     assert.equal(stoppedTracks.count, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+  }
+});
+
+test("sustained digital silence does not create Edison ASR tasks", async () => {
+  const previousWindow = globalThis.window;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousFetch = globalThis.fetch;
+  let processor;
+  class FakeNode { connect() {} disconnect() {} }
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 16_000; this.state = "running"; this.destination = {}; }
+    createMediaStreamSource() { return new FakeNode(); }
+    createScriptProcessor() { processor = new FakeNode(); return processor; }
+    createGain() { return Object.assign(new FakeNode(), { gain: { value: 0 } }); }
+    async resume() {}
+    async close() { this.state = "closed"; }
+  }
+  globalThis.window = { location: { href: "http://localhost:8080/" }, AudioContext: FakeAudioContext,
+    setTimeout, clearTimeout };
+  Object.defineProperty(globalThis, "navigator", { configurable: true,
+    value: { mediaDevices: { getUserMedia: async () => ({
+      getTracks: () => [{ stop() {} }],
+    }) } } });
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url, options });
+    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/api/v1/asr/status")) return { ok: true, json: async () => ({ status: "available",
+      active_model_id: "breeze-asr-26-q5" }) };
+    return { ok: true, json: async () => ({ text: "unexpected" }) };
+  };
+  try {
+    const provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765",
+      model: "breeze-asr-26-q5" });
+    await provider.start();
+    const silence = new Float32Array(4096);
+    for (let i = 0; i < 32; i += 1) {
+      processor.onaudioprocess({ inputBuffer: { numberOfChannels: 1,
+        getChannelData: () => silence } });
+    }
+    await provider.stop();
+    assert.equal(requests.filter(item => item.url.endsWith("/v1/audio/transcriptions")).length, 0);
+    assert.equal(provider.pendingSegments.length, 0);
   } finally {
     globalThis.fetch = previousFetch;
     globalThis.window = previousWindow;
@@ -449,7 +522,7 @@ test("a repeated phrase after VAD silence is not removed as cross-segment overla
   const finals = [];
   const provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
     onFinal: item => finals.push(item.text) });
-  const voice = new Float32Array(4096).fill(0.25);
+  const voice = speechLikeSamples(4096, 0.25);
   const silence = new Float32Array(4096);
   const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
   try {
@@ -457,6 +530,7 @@ test("a repeated phrase after VAD silence is not removed as cross-segment overla
     for (let utterance = 0; utterance < 2; utterance += 1) {
       emit(voice);
       emit(voice);
+      emit(silence);
       emit(silence);
       emit(silence);
       await provider.drainQueue();
@@ -507,13 +581,14 @@ test("overlap dedupe remains active across max-duration splits of one utterance"
   const finals = [];
   const provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
     onFinal: item => finals.push(item.text) });
-  const voice = new Float32Array(4096).fill(0.25);
+  const voice = speechLikeSamples(4096, 0.25);
   const silence = new Float32Array(4096);
   const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
   try {
     await provider.start();
     for (let i = 0; i < 10; i += 1) emit(voice);
     emit(voice);
+    emit(silence);
     emit(silence);
     emit(silence);
     await provider.drainQueue();
@@ -690,7 +765,7 @@ test("a muted Edison microphone track pauses capture and resumes without ending 
     listeners.get("mute")();
     assert.equal(statuses.at(-1).state, "processing");
     assert.match(statuses.at(-1).label, /麥克風.*暫停/);
-    const voice = new Float32Array(4096).fill(0.25);
+    const voice = speechLikeSamples(4096, 0.25);
     const samplesBeforeMute = provider.totalCaptureSamples;
     processor.onaudioprocess({ inputBuffer: { getChannelData: () => voice } });
     assert.equal(provider.currentSpeechSamples, 0, "muted input is not appended to an ASR segment");
@@ -759,7 +834,7 @@ test("a long pause after a maximum segment does not prepend stale speech to the 
   try {
     provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5" });
     await provider.start();
-    const voice = new Float32Array(4096).fill(0.25);
+    const voice = speechLikeSamples(4096, 0.25);
     const silence = new Float32Array(4096);
     const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
 
@@ -767,13 +842,17 @@ test("a long pause after a maximum segment does not prepend stale speech to the 
     await provider.drainQueue();
     emit(silence);
     emit(silence);
+    emit(silence);
+    emit(silence);
     emit(voice);
+    emit(silence);
+    emit(silence);
     emit(silence);
     emit(silence);
     await provider.drainQueue();
 
-    assert.equal(submittedFirstSamples.length, 2);
-    assert.equal(submittedFirstSamples[1], 0,
+    assert.ok(submittedFirstSamples.length >= 2);
+    assert.equal(submittedFirstSamples.at(-1), 0,
       "a new utterance after the VAD hangover starts with its silent pre-roll, not the prior segment overlap");
   } finally {
     await provider?.dispose();

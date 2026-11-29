@@ -16,6 +16,8 @@ const argValue = name => {
 };
 const FIXTURE_PATH = resolve(REPO_ROOT, argValue("--audio") || "testdata/audio/hearlens-zh-tw-regression-v2.wav");
 const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
+const MODEL = argValue("--model") || "whisper-large-v3-turbo";
+const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
 if (!Number.isFinite(PLAY_SECONDS) || PLAY_SECONDS <= 0 || PLAY_SECONDS > 14_400) {
   throw new Error("--play-seconds must be between 0 and 14400");
@@ -24,7 +26,15 @@ const FIXTURE_URL = "/__acceptance/hearlens-zh-tw-regression-v2.wav";
 const ORIGIN = "http://localhost:8080";
 const EDISON = "http://127.0.0.1:8765";
 const DISCONNECTED_EDISON = "http://127.0.0.1:18765";
-const MODEL = "whisper-large-v3-turbo";
+const MODEL_ENGINES = new Map([
+  ["whisper-large-v3-turbo", "faster-whisper"],
+  ["qwen3-asr-1.7b-q8", "crispasr"],
+  ["breeze-asr-26-q5", "crispasr"],
+]);
+if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-supported HearLens model");
+if (!Number.isFinite(INPUT_SCALE) || INPUT_SCALE <= 0 || INPUT_SCALE > 2) {
+  throw new Error("--input-scale must be greater than 0 and no more than 2");
+}
 const MIME_TYPES = new Map([
   [".css", "text/css; charset=utf-8"], [".html", "text/html; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"], [".json", "application/json; charset=utf-8"],
@@ -162,7 +172,7 @@ async function main() {
       await route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8",
         body: "export default { Converter: () => text => text };" });
     });
-    await context.addInitScript(({ fixtureUrl, fixturePlaySeconds }) => {
+    await context.addInitScript(({ fixtureUrl, fixturePlaySeconds, fixtureInputScale }) => {
       window.__fixtureGetUserMediaCalls = 0;
       window.__fixtureContexts = [];
       window.__fixtureSourceEnded = false;
@@ -180,8 +190,11 @@ async function main() {
           const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
           const source = audioContext.createBufferSource();
           const destination = audioContext.createMediaStreamDestination();
+          const inputScale = audioContext.createGain();
+          inputScale.gain.value = fixtureInputScale;
           source.buffer = audioBuffer;
-          source.connect(destination);
+          source.connect(inputScale);
+          inputScale.connect(destination);
           await audioContext.resume();
           if (window.__fixtureGetUserMediaCalls === 2) {
             window.__fixtureDurationSeconds = audioBuffer.duration;
@@ -204,7 +217,7 @@ async function main() {
           return destination.stream;
         },
       });
-    }, { fixtureUrl: FIXTURE_URL, fixturePlaySeconds: PLAY_SECONDS });
+    }, { fixtureUrl: FIXTURE_URL, fixturePlaySeconds: PLAY_SECONDS, fixtureInputScale: INPUT_SCALE });
 
     primaryPage = await context.newPage();
     const remoteRequests = [];
@@ -324,6 +337,16 @@ async function main() {
       statusChanges: window.__statusChanges,
       captionRenderSamples: window.__captionRenderSamples,
       requests: window.__edisonTranscriptions,
+      inputLevels: (document.querySelector("#stt-log")?.textContent || "").split("\n")
+        .filter(line => line.includes(" audio-level "))
+        .map(line => ({
+          rawRmsDbfs: Number(/raw-rms=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          rawBeforeDcDbfs: Number(/raw-before-dc=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          normalizedRmsDbfs: Number(/normalized-rms=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          noiseFloorDbfs: Number(/noise=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          vadThresholdDbfs: Number(/vad-threshold=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          speech: /\bspeech=1\b/.test(line),
+        })),
       status: document.querySelector("#status").innerText,
       statusState: document.querySelector("#status").dataset.state,
       diagnostic: document.querySelector("#diag-stt")?.textContent || "",
@@ -345,7 +368,7 @@ async function main() {
     for (const request of uiResults.requests) {
       assert.equal(request.status, 200);
       assert.match(request.taskId || "", /^[0-9a-f]{32}$/i, "Edison task ID must be exposed for cleanup");
-      assert.equal(request.engine, "faster-whisper", "the response must prove the local Whisper engine ran");
+      assert.equal(request.engine, MODEL_ENGINES.get(MODEL), "the response must prove the selected local Edison engine ran");
       assert.equal(request.model, MODEL);
       taskIds.add(request.taskId);
       assert.ok(Number.isFinite(request.duration) && request.duration > 0);
@@ -407,15 +430,26 @@ async function main() {
     const timestampStarts = allSegments.map(item => item.start);
     const timestampEnds = allSegments.map(item => item.end);
     report = {
-      evidence: "real Chromium UI + real loopback Edison API + local Whisper model; synthetic virtual microphone fixture",
+      evidence: "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
       origin: ORIGIN,
       externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
       edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
       defaultProvider,
       explicitProvider: uiResults.provider,
       fixture: { id: FIXTURE_PATH.split(/[\\/]/).at(-1), sha256: fixtureSha256,
-        sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS },
+        sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
+        inputAmplitudeScale: INPUT_SCALE },
       vadSegments: uiResults.requests.length,
+      transcriptText: uiResults.caption,
+      vadInput: {
+        samples: uiResults.inputLevels.length,
+        rawRmsDbfs: summarize(uiResults.inputLevels.map(item => item.rawRmsDbfs).filter(Number.isFinite)),
+        rawBeforeDcDbfs: summarize(uiResults.inputLevels.map(item => item.rawBeforeDcDbfs).filter(Number.isFinite)),
+        normalizedRmsDbfs: summarize(uiResults.inputLevels.map(item => item.normalizedRmsDbfs).filter(Number.isFinite)),
+        noiseFloorDbfs: summarize(uiResults.inputLevels.map(item => item.noiseFloorDbfs).filter(Number.isFinite)),
+        vadThresholdDbfs: summarize(uiResults.inputLevels.map(item => item.vadThresholdDbfs).filter(Number.isFinite)),
+        speechActiveSamples: uiResults.inputLevels.filter(item => item.speech).length,
+      },
       edisonApi: {
         statusCodes: uiResults.requests.map(item => item.status),
         requestLatencyMs: summarize(requestLatencies),
