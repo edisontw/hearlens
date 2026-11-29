@@ -9,14 +9,14 @@
       content="HearLens caption-first hearing-assistance research prototype"
     />
     <title>HearLens Hearing Lab</title>
-    <link rel="stylesheet" href="./styles.css?v=20261119-stop-drain1" />
+    <link rel="stylesheet" href="./styles.css?v=20261129-edison-input-vad1" />
   </head>
   <body>
     <main class="shell">
       <header class="hero">
         <p class="eyebrow">HearLens · Research prototype</p>
         <h1>聽清楚對話</h1>
-        <p class="lead">按下開始即可看即時字幕；辨識不清楚時，再把手機移近說話者。</p>
+        <p class="lead">依辨識模式顯示字幕；Gemini Live 維持預設，本機 Edison 分段辨識可於下方切換。辨識不清楚時，再把手機移近說話者。</p>
       </header>
 
       <section class="panel primary-panel" aria-labelledby="listen-title">
@@ -45,6 +45,11 @@
         </div>
 
         <p id="screen-awake-status" class="wake-lock-hint" aria-live="polite">開始聆聽時會嘗試保持螢幕開啟（可能增加耗電）。</p>
+        <label class="background-listening-option">
+          <input id="background-listening" type="checkbox" />
+          允許切換分頁時暫時繼續聆聽（實驗性，預設關閉）
+        </label>
+        <p class="hint background-listening-note">只有勾選後才會略過切到背景分頁時的自動停止。瀏覽器仍可能暫停音訊；關閉分頁或離開頁面仍會停止。請在不需要收音時按「停止聆聽」。</p>
 
         <div class="actions secondary-actions">
           <button id="recall" class="secondary" type="button"
@@ -67,6 +72,51 @@
           <output id="android-preset-status" class="android-preset-status" aria-labelledby="quick-preset-title" hidden>自動（建議）</output>
           <button id="reset-preset" class="text-button" type="button">恢復自動</button>
           <span id="preset-hint"></span>
+        </div>
+
+        <div class="local-asr-controls" aria-label="語音辨識來源與本機模型">
+          <label for="stt-provider">語音辨識來源</label>
+          <select id="stt-provider">
+            <option value="gemini-live-transcribe">Gemini Live（預設）</option>
+            <option value="google-cloud-streaming">Google Cloud streaming</option>
+            <option value="browser-speech">Browser Speech</option>
+            <option value="edison-local-asr">Edison 本機 ASR（Beta）</option>
+          </select>
+          <div id="edison-model-controls" hidden>
+            <label for="edison-model">本機 ASR 模型</label>
+            <select id="edison-model">
+              <option value="breeze-asr-26-q5">Breeze-ASR-26 Q5</option>
+              <option value="qwen3-asr-1.7b-q8">Qwen3-ASR 1.7B Q8</option>
+              <option value="whisper-large-v3-turbo">Whisper large-v3-turbo</option>
+            </select>
+            <label for="edison-language">辨識語言提示</label>
+            <select id="edison-language">
+              <option value="auto">自動（台語／混語實驗）</option>
+              <option value="zh">華語提示</option>
+              <option value="en">英文提示</option>
+            </select>
+          </div>
+          <div id="edison-input-controls" hidden>
+            <label for="audio-input-device">麥克風輸入裝置</label>
+            <select id="audio-input-device"><option value="">系統預設麥克風</option></select>
+            <span></span>
+            <button id="refresh-audio-inputs" class="secondary" type="button">重新列舉裝置</button>
+            <p>診斷與 Edison 收音都會使用此裝置。列舉裝置不會啟動麥克風；選擇特定裝置時會以相同 deviceId 開啟。</p>
+            <label for="input-level-meter">即時輸入音量</label>
+            <div>
+              <meter id="input-level-meter" min="0" max="90" value="0" aria-label="輸入音量"></meter>
+              <output id="input-level-status">尚未收音</output>
+            </div>
+            <p id="input-low-level-warning" class="input-low-level-warning" role="status" aria-live="polite"></p>
+            <span></span>
+            <button id="record-audio-diagnostic" class="secondary" type="button">手動錄製 10 秒診斷音訊</button>
+            <p id="audio-diagnostic-status" role="status" aria-live="polite">錄音須由您按鈕啟動；檔案只留在此分頁，可播放，不會上傳或送往 ASR。</p>
+            <audio id="audio-diagnostic-playback" controls hidden></audio>
+            <button id="compare-diagnostic-models" class="secondary" type="button" disabled>用同一段錄音比較 Breeze 與 Whisper</button>
+            <p>比較只在您再次點擊後，依序將這段診斷音訊送到 127.0.0.1 的 Edison；不會送往雲端。逐字稿只暫存在此分頁。</p>
+            <pre id="model-comparison-output" class="settings" hidden></pre>
+          </div>
+          <p id="edison-beta-note" hidden>本機分段字幕屬 Experimental。模型仍可能延遲或漏字；切換來源會重新載入頁面，不會自動轉送雲端。</p>
         </div>
 
         <p class="hint">
@@ -285,6 +335,6 @@
       </section>
     </main>
 
-    <script type="module" src="./main.js?v=20261119-stop-drain1"></script>
+    <script type="module" src="./main.js?v=20261129-edison-input-vad1"></script>
   </body>
 </html>

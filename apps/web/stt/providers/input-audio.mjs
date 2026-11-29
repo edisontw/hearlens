@@ -85,12 +85,14 @@ export class AdaptiveInputNormalizer {
     };
   }
 
-  process(input, sampleRate = 16_000) {
+  process(input, sampleRate = 16_000, gate = null) {
     const measured = measureInput(input);
     const durationMs =
       sampleRate > 0 ? (input.length / sampleRate) * 1000 : 0;
 
-    if (measured.rmsDbfs < this.noiseFloorDbfs) {
+    if (gate && Number.isFinite(gate.noiseFloorDbfs)) {
+      this.noiseFloorDbfs = clamp(gate.noiseFloorDbfs, -110, -20);
+    } else if (measured.rmsDbfs < this.noiseFloorDbfs) {
       const weight = timeConstantWeight(
         durationMs,
         this.config.noiseFloorFallMs,
@@ -111,9 +113,9 @@ export class AdaptiveInputNormalizer {
 
     this.noiseFloorDbfs = clamp(this.noiseFloorDbfs, -100, -20);
 
-    const speechActive =
-      measured.rmsDbfs >=
-      this.noiseFloorDbfs + this.config.noiseMarginDb;
+    const speechActive = gate
+      ? gate.speechActive === true
+      : measured.rmsDbfs >= this.noiseFloorDbfs + this.config.noiseMarginDb;
 
     let desiredGain = this.currentGain;
     if (speechActive) {
@@ -133,6 +135,10 @@ export class AdaptiveInputNormalizer {
         this.config.minGain,
         this.config.maxGain,
       );
+    } else if (gate) {
+      // Drop amplification during non-speech so the VAD's noise sample is
+      // never boosted into repeated ASR jobs.
+      desiredGain = this.config.minGain;
     }
 
     const gainTimeConstant =

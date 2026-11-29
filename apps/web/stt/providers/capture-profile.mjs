@@ -19,3 +19,10 @@ export function requestedAudioConstraints(mode = CAPTURE_MODES.RAW) {
     channelCount: 1,
   };
 }
+
+export function captureAudioConstraints(mode = CAPTURE_MODES.RAW, deviceId = "") {
+  const audio = requestedAudioConstraints(mode);
+  const selectedDeviceId = String(deviceId || "").trim();
+  if (selectedDeviceId) audio.deviceId = { exact: selectedDeviceId };
+  return audio;
+}

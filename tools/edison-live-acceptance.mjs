@@ -1,0 +1,539 @@
+// Optional Windows acceptance runner. It needs a locally installed Playwright
+// package and Chromium, but neither is a runtime dependency of HearLens.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const WEB_ROOT = resolve(REPO_ROOT, "apps/web");
+const argValue = name => {
+  const index = process.argv.indexOf(name);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+};
+const FIXTURE_PATH = resolve(REPO_ROOT, argValue("--audio") || "testdata/audio/hearlens-zh-tw-regression-v2.wav");
+const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
+const MODEL = argValue("--model") || "whisper-large-v3-turbo";
+const INPUT_SCALE = Number(argValue("--input-scale") || 1);
+const ALLOW_BUSY = process.argv.includes("--allow-busy");
+if (!Number.isFinite(PLAY_SECONDS) || PLAY_SECONDS <= 0 || PLAY_SECONDS > 14_400) {
+  throw new Error("--play-seconds must be between 0 and 14400");
+}
+const FIXTURE_URL = "/__acceptance/hearlens-zh-tw-regression-v2.wav";
+const ORIGIN = "http://localhost:8080";
+const EDISON = "http://127.0.0.1:8765";
+const DISCONNECTED_EDISON = "http://127.0.0.1:18765";
+const MODEL_ENGINES = new Map([
+  ["whisper-large-v3-turbo", "faster-whisper"],
+  ["qwen3-asr-1.7b-q8", "crispasr"],
+  ["breeze-asr-26-q5", "crispasr"],
+]);
+if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-supported HearLens model");
+if (!Number.isFinite(INPUT_SCALE) || INPUT_SCALE <= 0 || INPUT_SCALE > 2) {
+  throw new Error("--input-scale must be greater than 0 and no more than 2");
+}
+const MIME_TYPES = new Map([
+  [".css", "text/css; charset=utf-8"], [".html", "text/html; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"], [".json", "application/json; charset=utf-8"],
+  [".mjs", "text/javascript; charset=utf-8"], [".svg", "image/svg+xml"],
+]);
+
+function percentile(values, fraction) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return Number(sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)].toFixed(1));
+}
+
+async function waitForEdisonIdle(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const response = await fetch(`${EDISON}/health`);
+    if (response.ok) {
+      const { queue } = await response.json();
+      if (queue?.active === 0 && queue?.queued === 0) return;
+    }
+    await new Promise(resolveSleep => setTimeout(resolveSleep, 500));
+  }
+  throw new Error("Edison queue did not drain before the acceptance timeout");
+}
+
+function startEdisonTelemetry(samples, intervalMs = 500) {
+  let stopped = false;
+  let timer;
+  const sample = async () => {
+    if (stopped) return;
+    try {
+      const [healthResponse, gpuResponse] = await Promise.all([
+        fetch(`${EDISON}/health`), fetch(`${EDISON}/v1/system/gpu`),
+      ]);
+      const health = healthResponse.ok ? await healthResponse.json() : null;
+      const gpu = gpuResponse.ok ? await gpuResponse.json() : null;
+      if (health && gpu) samples.push({
+        at: Date.now(), active: Number(health.queue?.active || 0),
+        queued: Number(health.queue?.queued || 0),
+        gpuUsedMiB: Number(gpu.used_mb), gpuFreeMiB: Number(gpu.free_mb),
+        gpuUtilizationPct: Number(gpu.utilization_pct),
+      });
+    } catch {
+      // A missing sample is retained as a gap; it never changes ASR routing.
+    }
+    if (!stopped) timer = setTimeout(sample, intervalMs);
+  };
+  void sample();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+async function readWebFile(pathname) {
+  if (pathname === FIXTURE_URL) return { path: FIXTURE_PATH, type: "audio/wav" };
+  const decoded = decodeURIComponent(pathname);
+  const candidate = resolve(WEB_ROOT, `.${decoded}`);
+  if (candidate !== WEB_ROOT && !candidate.startsWith(WEB_ROOT + sep)) return null;
+  const path = decoded.endsWith("/") ? resolve(candidate, "index.html") : candidate;
+  if (path !== WEB_ROOT && !path.startsWith(WEB_ROOT + sep)) return null;
+  return { path, type: MIME_TYPES.get(extname(path).toLowerCase()) || "application/octet-stream" };
+}
+
+async function main() {
+  const fixture = await readFile(FIXTURE_PATH);
+  const fixtureSha256 = createHash("sha256").update(fixture).digest("hex");
+  const taskIds = new Set();
+  let report;
+  const server = createServer(async (request, response) => {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.writeHead(405).end();
+      return;
+    }
+    try {
+      const url = new URL(request.url, ORIGIN);
+      const file = await readWebFile(url.pathname);
+      if (!file) {
+        response.writeHead(404).end();
+        return;
+      }
+      const body = await readFile(file.path);
+      response.writeHead(200, {
+        "Content-Type": file.type,
+        "Content-Length": body.length,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(request.method === "HEAD" ? undefined : body);
+    } catch (error) {
+      response.writeHead(error?.code === "ENOENT" ? 404 : 500).end();
+    }
+  });
+
+  let browser;
+  let primaryPage;
+  let serverStarted = false;
+  let stopTelemetry = () => {};
+  const telemetrySamples = [];
+  try {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once("error", rejectListen);
+      // localhost is in Edison's exact CORS allowlist. Bind this web runner
+      // to IPv6 loopback only; Edison itself remains bound to IPv4 loopback.
+      server.listen(8080, "::1", resolveListen);
+    });
+    serverStarted = true;
+    const healthResponse = await fetch(`${EDISON}/health`);
+    assert.equal(healthResponse.status, 200, "Edison health must be reachable on IPv4 loopback");
+    const health = await healthResponse.json();
+    assert.equal(health.host, "127.0.0.1");
+    assert.equal(health.queue?.gpu_concurrency_limit, 1, "Edison GPU concurrency must remain single-flight");
+    if (!ALLOW_BUSY) {
+      assert.equal(health.queue?.active, 0, "Edison must be idle before this acceptance run");
+      assert.equal(health.queue?.queued, 0, "Edison queue must be empty before this acceptance run");
+    } else {
+      assert.ok(health.queue?.active <= 1, "Edison may have one active task during contention acceptance");
+    }
+    const gpuBefore = await (await fetch(`${EDISON}/v1/system/gpu`)).json();
+    assert.equal(gpuBefore.available, true, "Edison GPU diagnostics must be available before ASR");
+    stopTelemetry = startEdisonTelemetry(telemetrySamples);
+    let outagePortRefused = false;
+    try {
+      await fetch(`${DISCONNECTED_EDISON}/health`);
+    } catch {
+      outagePortRefused = true;
+    }
+    assert.equal(outagePortRefused, true, "the interruption endpoint must be closed before the fail-stop check");
+
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
+    const locallyStubbedStaticAssets = [];
+    await context.route("https://cdn.jsdelivr.net/**", async route => {
+      locallyStubbedStaticAssets.push(route.request().url());
+      await route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8",
+        body: "export default { Converter: () => text => text };" });
+    });
+    await context.addInitScript(({ fixtureUrl, fixturePlaySeconds, fixtureInputScale }) => {
+      window.__fixtureGetUserMediaCalls = 0;
+      window.__fixtureContexts = [];
+      window.__fixtureSourceEnded = false;
+      window.__fixturePlaybackStartedAt = null;
+      const device = navigator.mediaDevices;
+      Object.defineProperty(device, "getUserMedia", {
+        configurable: true,
+        value: async constraints => {
+          if (!constraints?.audio || constraints.video) throw new Error("Unexpected media constraints");
+          window.__fixtureGetUserMediaCalls += 1;
+          const audioContext = new AudioContext({ sampleRate: 24_000 });
+          window.__fixtureContexts.push(audioContext);
+          const response = await fetch(fixtureUrl, { cache: "no-store" });
+          if (!response.ok) throw new Error("Cannot load the HearLens acceptance WAV fixture");
+          const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+          const source = audioContext.createBufferSource();
+          const destination = audioContext.createMediaStreamDestination();
+          const inputScale = audioContext.createGain();
+          inputScale.gain.value = fixtureInputScale;
+          source.buffer = audioBuffer;
+          source.connect(inputScale);
+          inputScale.connect(destination);
+          await audioContext.resume();
+          if (window.__fixtureGetUserMediaCalls === 2) {
+            window.__fixtureDurationSeconds = audioBuffer.duration;
+            source.addEventListener("ended", () => { window.__fixtureSourceEnded = true; }, { once: true });
+            window.setTimeout(() => {
+              // Leave a small tail so the runner can stop cleanly before the
+              // virtual microphone track itself ends.
+              source.start(0, 0, Math.min(audioBuffer.duration, fixturePlaySeconds + 5));
+              window.__fixturePlaybackStartedAt = performance.now();
+              window.__fixturePlaybackStarted = true;
+            }, 750);
+          }
+          for (const track of destination.stream.getTracks()) {
+            const stop = track.stop.bind(track);
+            track.stop = () => {
+              stop();
+              if (audioContext.state !== "closed") void audioContext.close();
+            };
+          }
+          return destination.stream;
+        },
+      });
+    }, { fixtureUrl: FIXTURE_URL, fixturePlaySeconds: PLAY_SECONDS, fixtureInputScale: INPUT_SCALE });
+
+    primaryPage = await context.newPage();
+    const remoteRequests = [];
+    primaryPage.on("request", request => {
+      const url = new URL(request.url());
+      if (!new Set(["localhost", "127.0.0.1", "::1"]).has(url.hostname) &&
+          url.origin !== "https://cdn.jsdelivr.net") remoteRequests.push(url.origin);
+    });
+    await primaryPage.goto(`${ORIGIN}/?edison=${encodeURIComponent(EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
+    await primaryPage.locator("#stt-provider").waitFor();
+    const defaultProvider = await primaryPage.locator("#stt-provider").inputValue();
+    assert.equal(defaultProvider, "gemini-live-transcribe", "Gemini must remain the default provider");
+    await Promise.all([
+      primaryPage.waitForURL(url => url.searchParams.get("stt") === "edison-local-asr"),
+      primaryPage.locator("#stt-provider").selectOption("edison-local-asr"),
+    ]);
+    assert.equal(await primaryPage.locator("#edison-model").inputValue(), MODEL);
+    assert.equal(await primaryPage.locator("#stt-privacy-notice").innerText().then(text => text.includes("本機 Edison")), true);
+
+    await primaryPage.evaluate(() => {
+      window.__captionChanges = 0;
+      window.__captionMutationAt = [];
+      window.__captionRenderSamples = [];
+      window.__edisonTranscriptions = [];
+      window.__pendingDepthSamples = [];
+      window.__queuedSegmentAudioSeconds = 0;
+      window.__seenPendingLogLines = new Set();
+      window.__statusChanges = [];
+      const sttLog = document.querySelector("#stt-log");
+      new MutationObserver(() => {
+        for (const line of (sttLog?.textContent || "").split("\n")) {
+          if (window.__seenPendingLogLines.has(line)) continue;
+          window.__seenPendingLogLines.add(line);
+          const event = line.match(/seg\d+ (segment-queued|segment-submit|segment-complete)\b/);
+          const pending = line.match(/pending=(\d+)/);
+          if (!event || !pending) continue;
+          const depth = Number(pending[1]);
+          window.__pendingDepthSamples.push({ event: event[1], depth });
+          if (event[1] === "segment-queued") {
+            const duration = line.match(/duration=([\d.]+)s/);
+            if (duration) window.__queuedSegmentAudioSeconds += Number(duration[1]);
+          }
+        }
+      }).observe(sttLog, { childList: true, characterData: true, subtree: true });
+      const status = document.querySelector("#status");
+      new MutationObserver(() => window.__statusChanges.push({
+        at: performance.now(), state: status.dataset.state, text: status.innerText,
+      })).observe(status, { attributes: true, childList: true, characterData: true, subtree: true });
+      const caption = document.querySelector("#caption");
+      new MutationObserver(() => {
+        window.__captionChanges += 1;
+        const at = performance.now();
+        window.__captionMutationAt.push(at);
+        const waiting = window.__edisonTranscriptions.find(item => item.responseBodyAt && !item.captionRenderMs);
+        if (waiting) {
+          waiting.captionRenderMs = Math.max(0, at - waiting.responseBodyAt);
+          window.__captionRenderSamples.push(waiting.captionRenderMs);
+        }
+      })
+        .observe(caption, { childList: true, subtree: true, characterData: true });
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const url = new URL(typeof input === "string" ? input : input.url, location.href);
+        if (url.origin !== "http://127.0.0.1:8765" || url.pathname !== "/v1/audio/transcriptions") {
+          return originalFetch(input, options);
+        }
+        const started = performance.now();
+        const requestStartedAt = Date.now();
+        const response = await originalFetch(input, options);
+        const responseHeadersAt = performance.now();
+        const clone = response.clone();
+        const payload = await clone.json().catch(() => null);
+        const responseBodyAt = performance.now();
+        const timingsHeader = response.headers.get("X-Edison-Timings");
+        window.__edisonTranscriptions.push({
+          status: response.status,
+          requestStartedAt,
+          requestMs: responseBodyAt - started,
+          responseHeadersMs: responseHeadersAt - started,
+          responseBodyAt,
+          taskId: response.headers.get("X-Edison-Task-Id"),
+          handlerWaitMs: Number(response.headers.get("X-Edison-Handler-Wait-Ms")),
+          pipelineTimings: timingsHeader ? JSON.parse(timingsHeader) : null,
+          modelCacheHit: timingsHeader ? JSON.parse(timingsHeader).worker_model_cache_hit : null,
+          model: payload?.model,
+          engine: payload?.engine,
+          duration: Number(payload?.duration),
+          segments: Array.isArray(payload?.segments) ? payload.segments.map(segment => ({
+            start: segment.start, end: segment.end, textLength: String(segment.text || "").length,
+          })) : [],
+        });
+        return response;
+      };
+    });
+
+    await primaryPage.locator("#start").click();
+    await primaryPage.waitForFunction(() => window.__fixturePlaybackStarted === true, null, { timeout: 45_000 });
+    // Chromium does not reliably dispatch AudioBufferSourceNode's `ended`
+    // event for a virtual microphone stream. Use the exact requested playback
+    // duration so a 5-minute fixture is never reported as a short sample.
+    await primaryPage.waitForTimeout(PLAY_SECONDS * 1000);
+    if (await primaryPage.locator("#stop").isEnabled()) await primaryPage.locator("#stop").click();
+    await primaryPage.waitForFunction(() => ["idle", "error"].includes(
+      document.querySelector("#status")?.dataset.state),
+      null, { timeout: Math.max(180_000, PLAY_SECONDS * 3000 + 180_000) });
+    await waitForEdisonIdle(Math.max(180_000, PLAY_SECONDS * 3000 + 180_000));
+    stopTelemetry();
+
+    const uiResults = await primaryPage.evaluate(() => ({
+      provider: document.querySelector("#stt-provider").value,
+      mediaRequests: window.__fixtureGetUserMediaCalls,
+      caption: document.querySelector("#caption").innerText,
+      captionChanges: window.__captionChanges,
+      fixtureDurationSeconds: window.__fixtureDurationSeconds,
+      sourceEndedEvent: window.__fixtureSourceEnded,
+      playbackStartedAt: window.__fixturePlaybackStartedAt,
+      statusChanges: window.__statusChanges,
+      captionRenderSamples: window.__captionRenderSamples,
+      requests: window.__edisonTranscriptions,
+      inputLevels: (document.querySelector("#stt-log")?.textContent || "").split("\n")
+        .filter(line => line.includes(" audio-level "))
+        .map(line => ({
+          rawRmsDbfs: Number(/raw-rms=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          rawBeforeDcDbfs: Number(/raw-before-dc=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          normalizedRmsDbfs: Number(/normalized-rms=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          noiseFloorDbfs: Number(/noise=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          vadThresholdDbfs: Number(/vad-threshold=(-?[\d.]+)dBFS/.exec(line)?.[1]),
+          speech: /\bspeech=1\b/.test(line),
+        })),
+      status: document.querySelector("#status").innerText,
+      statusState: document.querySelector("#status").dataset.state,
+      diagnostic: document.querySelector("#diag-stt")?.textContent || "",
+      pendingDepthSamples: window.__pendingDepthSamples,
+      queuedSegmentAudioSeconds: window.__queuedSegmentAudioSeconds,
+      pendingDepthAfterStop: window.__pendingDepthSamples.at(-1)?.depth ?? null,
+    }));
+    assert.equal(uiResults.provider, "edison-local-asr");
+    assert.equal(uiResults.mediaRequests, 2, "one diagnostic capture and one provider capture are expected");
+    assert.ok(uiResults.captionChanges > 0, "the live subtitle DOM must update");
+    assert.ok(uiResults.caption.trim() && !uiResults.caption.includes("字幕會顯示在這裡"),
+      "the real provider response must update the caption text");
+    assert.ok(uiResults.requests.length > 0, "VAD must submit at least one fixture segment");
+
+    const firstError = uiResults.statusChanges.find(item => item.state === "error");
+    const backlogGuardAfterSeconds = firstError && uiResults.playbackStartedAt !== null
+      ? Number(((firstError.at - uiResults.playbackStartedAt) / 1000).toFixed(2)) : null;
+
+    for (const request of uiResults.requests) {
+      assert.equal(request.status, 200);
+      assert.match(request.taskId || "", /^[0-9a-f]{32}$/i, "Edison task ID must be exposed for cleanup");
+      assert.equal(request.engine, MODEL_ENGINES.get(MODEL), "the response must prove the selected local Edison engine ran");
+      assert.equal(request.model, MODEL);
+      taskIds.add(request.taskId);
+      assert.ok(Number.isFinite(request.duration) && request.duration > 0);
+      for (const segment of request.segments) {
+        assert.ok(Number.isFinite(segment.start) && Number.isFinite(segment.end));
+        assert.ok(segment.start >= 0 && segment.end >= segment.start);
+        assert.ok(segment.end <= request.duration + 0.25,
+          `Edison timestamp ${segment.end} must fit its ${request.duration}s submitted segment`);
+      }
+    }
+
+    await primaryPage.locator("#recall").click();
+    await primaryPage.locator("#recall-complete").click();
+    const subtitleRows = await primaryPage.locator("#recall-list .recall-item").count();
+    const timestampLabels = await primaryPage.locator("#recall-list .recall-item-time").allTextContents();
+    const reviewMeta = await primaryPage.locator("#recall-meta").innerText();
+    const reviewCounts = reviewMeta.match(/顯示\s+(\d+)\s*\/\s*(\d+)\s*段已確認字幕/);
+    const confirmedTotal = reviewCounts ? Number(reviewCounts[2]) : subtitleRows;
+    assert.ok(subtitleRows > 0, "confirmed subtitles must appear in the transcript review UI");
+    assert.ok(timestampLabels.length > 0 && timestampLabels.every(label => label.trim()),
+      "each reviewed subtitle must retain a displayed time label");
+
+    const outagePage = await context.newPage();
+    const outageRemoteRequests = [];
+    outagePage.on("request", request => {
+      const url = new URL(request.url());
+      if (!new Set(["localhost", "127.0.0.1", "::1"]).has(url.hostname) &&
+          url.origin !== "https://cdn.jsdelivr.net") outageRemoteRequests.push(url.origin);
+    });
+    await outagePage.goto(`${ORIGIN}/?stt=edison-local-asr&edison=${encodeURIComponent(DISCONNECTED_EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
+    await outagePage.locator("#start").click();
+    await outagePage.waitForFunction(() => document.querySelector("#status")?.dataset.state === "error",
+      null, { timeout: 30_000 });
+    const outageResult = await outagePage.evaluate(() => ({
+      error: document.querySelector("#diag-stt").textContent,
+      provider: document.querySelector("#stt-provider").value,
+      mediaRequests: window.__fixtureGetUserMediaCalls,
+    }));
+    assert.equal(outageResult.provider, "edison-local-asr");
+    assert.match(outageResult.error, /未轉送雲端/);
+    assert.equal(outageResult.mediaRequests, 1, "the disconnected Edison preflight must fail before ASR capture");
+    assert.deepEqual(outageRemoteRequests, [], "an Edison outage must not send any request to a cloud provider");
+
+    const requestLatencies = uiResults.requests.map(item => item.requestMs);
+    const stages = {};
+    for (const request of uiResults.requests) {
+      for (const [name, value] of Object.entries(request.pipelineTimings || {})) {
+        if (typeof value === "number" && Number.isFinite(value)) (stages[name] ||= []).push(value);
+      }
+    }
+    const summarize = values => ({ count: values.length, median: percentile(values, 0.5),
+      p95: percentile(values, 0.95), max: percentile(values, 1) });
+    const gpuUtilizationSamples = telemetrySamples.map(item => item.gpuUtilizationPct)
+      .filter(Number.isFinite);
+    const modelColdLoads = uiResults.requests.filter(item => item.modelCacheHit === false).length;
+    const modelWarmRequests = uiResults.requests.filter(item => item.modelCacheHit === true).length;
+    const pendingDepths = uiResults.pendingDepthSamples.map(item => item.depth);
+    const allSegments = uiResults.requests.flatMap(item => item.segments);
+    const timestampStarts = allSegments.map(item => item.start);
+    const timestampEnds = allSegments.map(item => item.end);
+    report = {
+      evidence: "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
+      origin: ORIGIN,
+      externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
+      edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
+      defaultProvider,
+      explicitProvider: uiResults.provider,
+      fixture: { id: FIXTURE_PATH.split(/[\\/]/).at(-1), sha256: fixtureSha256,
+        sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
+        inputAmplitudeScale: INPUT_SCALE },
+      vadSegments: uiResults.requests.length,
+      transcriptText: uiResults.caption,
+      vadInput: {
+        samples: uiResults.inputLevels.length,
+        rawRmsDbfs: summarize(uiResults.inputLevels.map(item => item.rawRmsDbfs).filter(Number.isFinite)),
+        rawBeforeDcDbfs: summarize(uiResults.inputLevels.map(item => item.rawBeforeDcDbfs).filter(Number.isFinite)),
+        normalizedRmsDbfs: summarize(uiResults.inputLevels.map(item => item.normalizedRmsDbfs).filter(Number.isFinite)),
+        noiseFloorDbfs: summarize(uiResults.inputLevels.map(item => item.noiseFloorDbfs).filter(Number.isFinite)),
+        vadThresholdDbfs: summarize(uiResults.inputLevels.map(item => item.vadThresholdDbfs).filter(Number.isFinite)),
+        speechActiveSamples: uiResults.inputLevels.filter(item => item.speech).length,
+      },
+      edisonApi: {
+        statusCodes: uiResults.requests.map(item => item.status),
+        requestLatencyMs: summarize(requestLatencies),
+        responseHeadersMs: summarize(uiResults.requests.map(item => item.responseHeadersMs)),
+        responseBodyReadMs: summarize(uiResults.requests.map(item => item.requestMs - item.responseHeadersMs)),
+        handlerWaitMs: summarize(uiResults.requests.map(item => item.handlerWaitMs).filter(Number.isFinite)),
+        pipelineStageMs: Object.fromEntries(Object.entries(stages).map(([name, values]) => [name, summarize(values)])),
+        modelCache: { coldLoads: modelColdLoads, warmRequests: modelWarmRequests },
+        clientPendingSegments: {
+          samples: pendingDepths.length,
+          max: pendingDepths.length ? Math.max(...pendingDepths) : null,
+          pendingAfterStop: uiResults.pendingDepthAfterStop,
+          queuedSegmentAudioSeconds: Number(uiResults.queuedSegmentAudioSeconds.toFixed(3)),
+        },
+        edisonQueue: {
+          samples: telemetrySamples.length,
+          maxQueued: telemetrySamples.length ? Math.max(...telemetrySamples.map(item => item.queued)) : null,
+          maxActive: telemetrySamples.length ? Math.max(...telemetrySamples.map(item => item.active)) : null,
+        },
+        captionRenderAfterResponseMs: summarize(uiResults.captionRenderSamples),
+        responseSegments: allSegments.length,
+        boundedTimestamps: true,
+        responseTimestampRangeSeconds: allSegments.length ? {
+          startMin: Math.min(...timestampStarts), endMax: Math.max(...timestampEnds),
+        } : null,
+        averageHandlerWaitMs: Number((uiResults.requests.reduce((sum, item) => sum + item.handlerWaitMs, 0) /
+          uiResults.requests.length).toFixed(1)),
+      },
+      captionUi: { statusAfterStop: uiResults.status, domUpdates: uiResults.captionChanges,
+        state: uiResults.statusState, sourceEndedEvent: uiResults.sourceEndedEvent,
+        diagnostic: uiResults.diagnostic,
+        backlogGuardAfterSeconds,
+        reviewMeta, confirmedRows: subtitleRows, confirmedTotal,
+        timestampLabels: timestampLabels.length,
+        textLength: uiResults.caption.length },
+      audioCoverage: {
+        fixtureSecondsPlayed: PLAY_SECONDS,
+        asrRequests: uiResults.requests.length,
+        successfulResponses: uiResults.requests.filter(item => item.status === 200).length,
+        pendingSegmentsAfterStop: uiResults.pendingDepthAfterStop,
+        providerDiagnostic: uiResults.diagnostic,
+      },
+      gpu: {
+        beforeMiB: { used: gpuBefore.used_mb, free: gpuBefore.free_mb },
+        sampleCount: telemetrySamples.length,
+        sampledPeakUsedMiB: telemetrySamples.length
+          ? Math.max(...telemetrySamples.map(item => item.gpuUsedMiB)) : null,
+        sampledMinFreeMiB: telemetrySamples.length
+          ? Math.min(...telemetrySamples.map(item => item.gpuFreeMiB)) : null,
+        sampledUtilizationPct: gpuUtilizationSamples.length ? summarize(gpuUtilizationSamples) : null,
+      },
+      serviceInterruption: { refusedLoopbackPort: 18765, failClosed: true, cloudRequests: outageRemoteRequests.length },
+    };
+  } finally {
+    stopTelemetry();
+    if (primaryPage && !primaryPage.isClosed()) {
+      const ids = await primaryPage.evaluate(() => (window.__edisonTranscriptions || [])
+        .map(item => item.taskId).filter(id => /^[0-9a-f]{32}$/i.test(id || ""))).catch(() => []);
+      for (const id of ids) taskIds.add(id);
+    }
+    const deletedTaskIds = [];
+    const cleanupFailureIds = [];
+    for (const id of taskIds) {
+      const cleanup = await fetch(`${EDISON}/api/v1/tasks/${id}`, { method: "DELETE" }).catch(() => null);
+      if (cleanup?.ok) deletedTaskIds.push(id);
+      else {
+        cleanupFailureIds.push(id);
+        process.stderr.write(`WARNING: failed to delete Edison task ${id}\n`);
+      }
+    }
+    await browser?.close();
+    if (serverStarted) await new Promise(resolveClose => server.close(resolveClose));
+    if (report) {
+      const gpuAfter = await fetch(`${EDISON}/v1/system/gpu`).then(response => response.json()).catch(() => null);
+      if (gpuAfter) report.gpu.afterMiB = { used: gpuAfter.used_mb, free: gpuAfter.free_mb };
+      report.cleanup = { deletedTaskIds: deletedTaskIds.length, allDeleted: cleanupFailureIds.length === 0 };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    }
+    if (cleanupFailureIds.length) process.exitCode = 1;
+    if (report && report.captionUi?.state !== "idle") process.exitCode = 1;
+  }
+}
+
+main().catch(error => {
+  process.stderr.write(`${error?.stack || error}\n`);
+  process.exitCode = 1;
+});
