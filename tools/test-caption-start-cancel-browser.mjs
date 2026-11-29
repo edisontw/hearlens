@@ -327,6 +327,10 @@ try {
       for (let i = 0; i < voice.length; i += 1) voice[i] = Math.sin(i * 0.12) * 0.2;
       const silence = new Float32Array(4096);
       const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+      // Let the real adaptive VAD learn the synthetic input's ambient floor
+      // before feeding a steady-amplitude voice signal.
+      emit(silence);
+      emit(silence);
       for (let i = 0; i < 4; i += 1) emit(voice);
       emit(silence);
       emit(silence);
@@ -349,6 +353,8 @@ try {
       for (let i = 0; i < voice.length; i += 1) voice[i] = Math.sin(i * 0.12) * 0.2;
       const silence = new Float32Array(4096);
       const emit = samples => processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+      emit(silence);
+      emit(silence);
       for (let i = 0; i < 4; i += 1) emit(voice);
       emit(silence);
       emit(silence);
