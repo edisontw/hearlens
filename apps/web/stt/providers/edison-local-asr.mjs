@@ -153,6 +153,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   form.append("model", model);
   form.append("language", language);
   form.append("response_format", "verbose_json");
+  form.append("task_class", "interactive");
   const { response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
     method: "POST",
     body: form,

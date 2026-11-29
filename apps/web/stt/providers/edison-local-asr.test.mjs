@@ -202,6 +202,7 @@ test("Edison submit sends a complete WAV with an allowlisted model and language"
   assert.equal(form.get("model"), "breeze-asr-26-q5");
   assert.equal(form.get("language"), "auto");
   assert.equal(form.get("response_format"), "verbose_json");
+  assert.equal(form.get("task_class"), "interactive");
   assert.equal(form.get("file").type, "audio/wav");
   await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765",
     model: "arbitrary-model", wav, fetchImpl }), /不支援所選的 Edison ASR 模型/);
