@@ -244,7 +244,12 @@ test("an Edison transcription response body remains covered by its request timeo
   let guard;
   const deadline = new Promise((_resolve, reject) => { guard = setTimeout(() => reject(new Error("test guard expired")), 250); });
   try {
-    await assert.rejects(Promise.race([pending, deadline]), /Edison 本機服務回應逾時/);
+    await assert.rejects(Promise.race([pending, deadline]), error => {
+      assert.equal(error.code, "edison-request-outcome-unknown");
+      assert.match(error.message, /無法確認這段音訊是否已受理/);
+      assert.match(error.message, /不會自動重送/);
+      return true;
+    });
     assert.equal(requestSignal.aborted, true);
   } finally {
     clearTimeout(guard);
