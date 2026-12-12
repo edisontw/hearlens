@@ -259,6 +259,32 @@ test("an explicit HTTP 4xx refusal remains rejected when its response body times
   }
 });
 
+test("an Edison HTTP 409 can follow acceptance and remains outcome-unknown", async () => {
+  for (const bodyTimesOut of [false, true]) {
+    let transcriptionPosts = 0;
+    await assert.rejects(submitEdisonAudio({
+      endpoint: "http://127.0.0.1:8765",
+      model: "breeze-asr-26-q5",
+      wav: encodeWav16kMono([new Float32Array([0, 0])]),
+      requestTimeoutMs: 10,
+      fetchImpl: async (url, options = {}) => {
+        if (url.endsWith("/health")) return { ok: true };
+        transcriptionPosts += 1;
+        return { ok: false, status: 409, json: bodyTimesOut
+          ? () => new Promise((_resolve, reject) => options.signal.addEventListener("abort",
+            () => reject(new DOMException("aborted", "AbortError")), { once: true }))
+          : async () => ({ detail: "轉錄未完成。" }) };
+      },
+    }), error => {
+      assert.equal(error.code, "edison-request-outcome-unknown");
+      assert.match(error.message, /無法確認這段音訊是否已受理/);
+      assert.match(error.message, /不會自動重送/);
+      return true;
+    });
+    assert.equal(transcriptionPosts, 1);
+  }
+});
+
 test("an Edison transcription response body remains covered by its request timeout", async () => {
   const callerAbort = new AbortController();
   let requestSignal;

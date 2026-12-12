@@ -96,6 +96,12 @@ export function validateEdisonLocalSelection({ endpoint, model, languageMode, pa
   return baseUrl;
 }
 
+function isExplicitRejectionStatus(status) {
+  const value = Number(status);
+  // Edison can return 409 after it has accepted a task that later becomes cancelled.
+  return Number.isInteger(value) && value >= 400 && value < 500 && value !== 409;
+}
+
 export function resampleLinear(input, sourceRate, targetRate = SAMPLE_RATE) {
   if (sourceRate === targetRate) return input.slice();
   if (!input.length || sourceRate <= 0 || targetRate <= 0) return new Float32Array();
@@ -176,7 +182,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error;
     const receivedStatus = Number(receivedResponse?.status);
-    if (Number.isInteger(receivedStatus) && receivedStatus >= 400 && receivedStatus < 500) {
+    if (isExplicitRejectionStatus(receivedStatus)) {
       const rejected = new Error(
         `Edison 明確拒絕此次本機轉錄 (HTTP ${receivedStatus})：錯誤回應內容無法讀取。未自動重送，也未轉送雲端。`,
       );
@@ -192,7 +198,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   if (!response.ok) {
     const status = Number(response.status);
     const detail = typeof result?.detail === "string" ? result.detail : "Edison 本機轉錄失敗。";
-    if (Number.isInteger(status) && status >= 400 && status < 500) {
+    if (isExplicitRejectionStatus(status)) {
       const rejected = new Error(`Edison 明確拒絕此次本機轉錄 (HTTP ${status})：${detail} 未自動重送，也未轉送雲端。`);
       rejected.code = "edison-request-rejected";
       throw rejected;
