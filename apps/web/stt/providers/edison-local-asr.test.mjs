@@ -1378,3 +1378,30 @@ test("cancelling microphone startup still stops later tracks after one stop thro
     else delete globalThis.navigator;
   }
 });
+
+test("Edison falls back to top-level text when response segments have no usable text", async () => {
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  const finals = [];
+  globalThis.window = { setTimeout, clearTimeout };
+  globalThis.fetch = async url => url.endsWith("/health")
+    ? { ok: true }
+    : { ok: true, json: async () => ({
+      text: "完整的頂層逐字稿",
+      duration: 1,
+      segments: [{ start: 0.2, text: 42 }, { start: 0.6, text: "   " }],
+    }) };
+  const provider = new EdisonLocalAsrProvider({ onFinal: value => finals.push(value) });
+  provider.pendingSegments.push({ chunks: [new Float32Array([0.25])], duration: 1, timestamp: 4321 });
+  try {
+    await provider.drainQueue();
+
+    assert.equal(finals.length, 1);
+    assert.equal(finals[0].text, "完整的頂層逐字稿");
+    assert.equal(finals[0].timestamp, 4321, "the canonical text uses the submitted audio segment start");
+  } finally {
+    await provider.dispose();
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
+  }
+});

@@ -693,8 +693,11 @@ export class EdisonLocalAsrProvider {
           if (generation !== this.generation || this.fatalError) break;
           const receivedAt = Date.now();
           const segmentDuration = Number.isFinite(segment.duration) ? Math.max(0, segment.duration) : 0;
-          const outputs = Array.isArray(result.segments) && result.segments.length
-            ? result.segments.map(item => {
+          const resultSegments = Array.isArray(result.segments) ? result.segments : [];
+          const hasUsableSegments = resultSegments.length > 0
+            && resultSegments.every(item => typeof item?.text === "string" && item.text.trim());
+          const outputs = hasUsableSegments
+            ? resultSegments.map(item => {
               const requestedStart = Number(item?.start);
               const start = Number.isFinite(requestedStart)
                 ? Math.min(segmentDuration, Math.max(0, requestedStart))
