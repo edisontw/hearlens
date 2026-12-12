@@ -1,5 +1,5 @@
 import { AdaptiveVoiceActivityDetector } from "./adaptive-vad.mjs";
-import { AdaptiveInputNormalizer, processInputAudio } from "./input-audio.mjs?v=20261212-edison-outcome-unknown2";
+import { AdaptiveInputNormalizer, processInputAudio } from "./input-audio.mjs?v=20261212-edison-outcome-unknown3";
 
 const SAMPLE_RATE = 16_000;
 const FLOOR = 1e-8;

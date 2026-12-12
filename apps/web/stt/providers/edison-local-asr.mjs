@@ -1,5 +1,5 @@
-import { captureAudioConstraints } from "./capture-profile.mjs?v=20261212-edison-outcome-unknown2";
-import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown2";
+import { captureAudioConstraints } from "./capture-profile.mjs?v=20261212-edison-outcome-unknown3";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown3";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;
@@ -210,7 +210,11 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
     throw uncertain;
   }
   if (typeof result?.text !== "string" || (!result.text.trim() && result.no_speech !== true)) {
-    throw new Error("Edison 本機 ASR 沒有回傳逐字稿。");
+    const uncertain = new Error(
+      "Edison 回傳成功狀態，但逐字稿結果不完整，無法確認辨識結果；不會自動重送，也未轉送雲端。請先確認 Edison 任務狀態，再由你明確重新開始。",
+    );
+    uncertain.code = "edison-request-outcome-unknown";
+    throw uncertain;
   }
   return result;
 }

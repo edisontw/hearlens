@@ -3,13 +3,13 @@ import {
   browserSpeechSupported,
 } from "./providers/browser-speech.js?v=20261128-edison-dispose-body1";
 import { GeminiLiveTranscribeProvider } from
-  "./providers/gemini-live-transcribe.js?v=20261212-edison-outcome-unknown2";
+  "./providers/gemini-live-transcribe.js?v=20261212-edison-outcome-unknown3";
 import { GoogleCloudStreamingProvider } from
-  "./providers/google-cloud-streaming.js?v=20261212-edison-outcome-unknown2";
+  "./providers/google-cloud-streaming.js?v=20261212-edison-outcome-unknown3";
 import { EdisonLocalAsrProvider } from
-  "./providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown2";
+  "./providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown3";
 export { validateEdisonLocalSelection } from
-  "./providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown2";
+  "./providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown3";
 
 export const STT_PROVIDER_IDS = Object.freeze({
   AUTO: "auto",

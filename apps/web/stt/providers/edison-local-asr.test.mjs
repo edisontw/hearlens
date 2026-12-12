@@ -9,7 +9,7 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261212-edison-outcome-unknown2";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261212-edison-outcome-unknown3";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
 
 function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {
@@ -222,6 +222,48 @@ test("Edison submit accepts an explicit no-speech result without inventing capti
     wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl });
   assert.equal(result.no_speech, true);
   assert.equal(result.text, "");
+});
+
+test("Edison incomplete 2xx transcription results are uncertain except supported no-speech", async () => {
+  const wav = encodeWav16kMono([new Float32Array([0, 0])]);
+  const cases = [
+    { name: "missing text", payload: { segments: [] }, expected: "uncertain" },
+    { name: "non-string text", payload: { text: 42, segments: [] }, expected: "uncertain" },
+    { name: "empty text without no-speech", payload: { text: "", segments: [] }, expected: "uncertain" },
+    { name: "blank text without no-speech", payload: { text: " \t", segments: [] }, expected: "uncertain" },
+    { name: "non-string text with no-speech flag", payload: { text: null, segments: [], no_speech: true }, expected: "uncertain" },
+    { name: "supported no-speech", payload: { text: "", segments: [], no_speech: true }, expected: "no-speech" },
+    { name: "valid transcript", payload: { text: "本機測試", segments: [{ start: 0, end: 1, text: "本機測試" }] }, expected: "transcript" },
+  ];
+
+  for (const scenario of cases) {
+    let transcriptionPosts = 0;
+    const fetchImpl = async url => {
+      if (url.endsWith("/health")) return { ok: true };
+      transcriptionPosts += 1;
+      return { ok: true, status: 200, json: async () => scenario.payload };
+    };
+    const request = submitEdisonAudio({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5", wav, fetchImpl });
+
+    if (scenario.expected === "uncertain") {
+      await assert.rejects(request, error => {
+        assert.equal(error.code, "edison-request-outcome-unknown", scenario.name);
+        assert.match(error.message, /逐字稿結果不完整，無法確認辨識結果/);
+        assert.match(error.message, /不會自動重送/);
+        assert.match(error.message, /未轉送雲端/);
+        return true;
+      });
+    } else {
+      const result = await request;
+      if (scenario.expected === "no-speech") {
+        assert.equal(result.no_speech, true, scenario.name);
+        assert.equal(result.text, "", scenario.name);
+      } else {
+        assert.equal(result.text, "本機測試", scenario.name);
+      }
+    }
+    assert.equal(transcriptionPosts, 1, `${scenario.name} must not trigger a retry`);
+  }
 });
 
 test("an explicit HTTP 4xx refusal remains rejected when its response body times out", async () => {
