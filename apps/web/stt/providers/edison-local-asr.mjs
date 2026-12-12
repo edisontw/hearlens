@@ -416,7 +416,9 @@ export class EdisonLocalAsrProvider {
         video: false,
       });
       if (generation !== this.generation || this.stopping) {
-        for (const track of stream.getTracks()) track.stop();
+        for (const track of stream.getTracks()) {
+          try { track.stop(); } catch { /* continue releasing the late stream */ }
+        }
         return;
       }
       this.stream = stream;

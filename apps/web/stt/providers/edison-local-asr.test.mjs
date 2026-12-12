@@ -1319,3 +1319,62 @@ test("Edison fatal cleanup still reports failure when track and AudioContext tea
   assert.equal(statuses.at(-1).label, "synthetic capture failure");
   await provider.dispose();
 });
+
+test("cancelling microphone startup still stops later tracks after one stop throws", async () => {
+  const previousWindow = globalThis.window;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousFetch = globalThis.fetch;
+  let resolveStream;
+  let getUserMediaStartedResolve;
+  const getUserMediaStarted = new Promise(resolve => { getUserMediaStartedResolve = resolve; });
+  let firstStopCalls = 0;
+  let secondStopCalls = 0;
+  let contextsCreated = 0;
+  class FakeAudioContext {
+    constructor() { contextsCreated += 1; this.sampleRate = 16_000; this.state = "running"; }
+  }
+  globalThis.window = { location: { href: "http://localhost:8080/" }, AudioContext: FakeAudioContext, setTimeout, clearTimeout };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => {
+      getUserMediaStartedResolve();
+      return new Promise(resolve => { resolveStream = resolve; });
+    } } },
+  });
+  globalThis.fetch = async url => url.endsWith("/health")
+    ? { ok: true }
+    : { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
+  const statuses = [];
+  const errors = [];
+  const provider = new EdisonLocalAsrProvider({
+    endpoint: "http://127.0.0.1:8765",
+    model: "breeze-asr-26-q5",
+    onStatus: value => statuses.push(value),
+    onError: value => errors.push(value),
+  });
+  try {
+    const starting = provider.start();
+    await getUserMediaStarted;
+    await provider.stop();
+    resolveStream({ getTracks: () => [
+      { stop() { firstStopCalls += 1; throw new Error("synthetic stop failure"); } },
+      { stop() { secondStopCalls += 1; } },
+    ] });
+    await starting;
+
+    assert.equal(firstStopCalls, 1);
+    assert.equal(secondStopCalls, 1, "one failed track does not skip later capture tracks");
+    assert.equal(contextsCreated, 0, "cancelled startup never allocates an AudioContext");
+    assert.equal(provider.active, false);
+    assert.equal(errors.length, 0, "cancellation is not reclassified as a provider error");
+    assert.equal(statuses.at(-1).state, "stopped");
+  } finally {
+    if (resolveStream && firstStopCalls === 0) {
+      resolveStream({ getTracks: () => [{ stop() {} }] });
+    }
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+  }
+});
