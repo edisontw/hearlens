@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261129-edison-input-vad1";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261129-edison-input-vad1";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261129-edison-input-vad1";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261129-edison-input-vad1";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261129-edison-input-vad1";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261129-edison-input-vad1";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261129-edison-input-vad1";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261212-edison-outcome-unknown1";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261212-edison-outcome-unknown1";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261212-edison-outcome-unknown1";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261212-edison-outcome-unknown1";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261212-edison-outcome-unknown1";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261212-edison-outcome-unknown1";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261212-edison-outcome-unknown1";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261129-edison-input-vad1";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261129-edison-input-vad1";
+} from "./caption-lifecycle.mjs?v=20261212-edison-outcome-unknown1";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261212-edison-outcome-unknown1";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261129-edison-input-vad1";
+} from "./zh-display.js?v=20261212-edison-outcome-unknown1";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -21,38 +21,38 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261129-edison-input-vad1";
+} from "./transcript-window.mjs?v=20261212-edison-outcome-unknown1";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261129-edison-input-vad1";
+} from "./caption-size.mjs?v=20261212-edison-outcome-unknown1";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261129-edison-input-vad1";
+} from "./caption-latency.mjs?v=20261212-edison-outcome-unknown1";
 import {
   captureAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261129-edison-input-vad1";
-import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261129-edison-input-vad1";
-import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/capture-profile.mjs?v=20261212-edison-outcome-unknown1";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261212-edison-outcome-unknown1";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown1";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown1";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/quick-presets.mjs?v=20261212-edison-outcome-unknown1";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/tuning-profile.mjs?v=20261212-edison-outcome-unknown1";
 
-const BUILD_ID = "20261129-edison-input-vad1";
+const BUILD_ID = "20261212-edison-outcome-unknown1";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
@@ -1396,9 +1396,8 @@ async function releaseDiagnosticCapture(label = "已釋放") {
   }
 }
 
-// Unexpected Gemini transport failure is terminal for this session.
-// Preserve already finalized text, but do not silently continue displaying
-// "listening" or retain the microphone after the WebSocket has died.
+// Fatal STT transport failures are terminal for this session.
+// Preserve already finalized text and keep the provider's diagnostic visible.
 async function failClosedCaptionSession(expectedSessionId, message, code) {
   if (expectedSessionId !== activeSessionId) return;
   clearCaptionHealthHint();
@@ -1423,9 +1422,11 @@ async function failClosedCaptionSession(expectedSessionId, message, code) {
             ? "此瀏覽器不支援所選語音辨識語言"
             : code === "start-failed"
               ? "瀏覽器語音辨識啟動失敗，請改用預設 Gemini 字幕"
-              : code === "gemini-audio-backlog"
+              : (code === "edison-request-outcome-unknown" || code === "edison-request-rejected")
                 ? message
-                : "字幕連線中斷，請重新開始";
+                : code === "gemini-audio-backlog"
+                  ? message
+                  : "字幕連線中斷，請重新開始";
   setStatus(reasonLabel, "error");
   appendSttLog("S" + expectedSessionId + " fatal-session " + code);
   const failedProvider = sttProvider;

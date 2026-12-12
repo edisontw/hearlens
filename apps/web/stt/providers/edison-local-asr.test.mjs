@@ -9,7 +9,7 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261212-edison-outcome-unknown1";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
 
 function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {
@@ -325,7 +325,29 @@ test("Edison offline errors are actionable and never trigger a cloud fallback", 
       count += 1;
       if (count === 1) return { ok: true };
       throw new TypeError("Failed to fetch");
-    } }), /Edison 本機服務連線中斷.*未轉送雲端/);
+    } }), error => {
+      assert.equal(error.code, "edison-request-outcome-unknown");
+      assert.match(error.message, /無法確認這段音訊是否已受理/);
+      assert.match(error.message, /不會自動重送/);
+      assert.match(error.message, /未轉送雲端/);
+      return true;
+    });
+  assert.equal(count, 2, "transport loss gets one health check and one audio POST");
+
+  let rejectionPosts = 0;
+  await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
+    wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl: async url => {
+      if (url.endsWith("/health")) return { ok: true };
+      rejectionPosts += 1;
+      return { ok: false, status: 422, json: async () => ({ detail: "language is not supported" }) };
+    } }), error => {
+      assert.equal(error.code, "edison-request-rejected");
+      assert.match(error.message, /明確拒絕.*HTTP 422/);
+      assert.match(error.message, /language is not supported/);
+      assert.match(error.message, /未轉送雲端/);
+      return true;
+    });
+  assert.equal(rejectionPosts, 1, "an explicit HTTP rejection is not retried");
 });
 
 test("HearLens exposes Edison only as an opt-in batch provider and preserves Gemini AUTO", () => {
@@ -1089,7 +1111,7 @@ test("a failed local request fail-stops without retry, then an explicit restart 
         return { ok: true, json: async () => ({ text: "上一段字幕", segments: [{ start: 0, end: 1, text: "上一段字幕" }] }) };
       }
       if (transcriptionCalls === 2) {
-        return { ok: false, json: async () => ({ detail: "Edison 本機服務正在重新啟動" }) };
+        throw new TypeError("connection reset after Edison accepted the task");
       }
       return { ok: true, json: async () => ({ text: "上一段字幕與新內容", segments: [{ start: 0, end: 1, text: "上一段字幕與新內容" }] }) };
     }
@@ -1097,12 +1119,14 @@ test("a failed local request fail-stops without retry, then an explicit restart 
   };
   const finals = [];
   const errors = [];
+  const statuses = [];
   try {
     const provider = new EdisonLocalAsrProvider({
       endpoint: "http://127.0.0.1:8765",
       model: "breeze-asr-26-q5",
       onFinal: value => finals.push(value),
       onError: value => errors.push(value),
+      onStatus: value => statuses.push(value),
     });
     const queueSegment = text => provider.pendingSegments.push({
       chunks: [new Float32Array([0.25, 0.5])],
@@ -1125,7 +1149,14 @@ test("a failed local request fail-stops without retry, then an explicit restart 
     assert.equal(stoppedTracks, 1, "the failed session releases its capture");
     assert.equal(errors.length, 1);
     assert.equal(errors[0].fatal, true);
-    assert.match(errors[0].message, /正在重新啟動/);
+    assert.equal(errors[0].code, "edison-request-outcome-unknown");
+    assert.match(errors[0].message, /本機連線中斷/);
+    assert.match(errors[0].message, /無法確認這段音訊是否已受理/);
+    const failureStatus = statuses.at(-1);
+    assert.equal(failureStatus.state, "error");
+    await provider.stop();
+    assert.equal(statuses.at(-1), failureStatus,
+      "a later stop response must not replace the acceptance-uncertain error");
 
     await provider.start();
     assert.equal(provider.active, true);

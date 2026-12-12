@@ -21,10 +21,19 @@ test("fatal transport callback permits retry only when all cleanup succeeds", ()
   assert.match(main, /"字幕已暫停，請重新開始"/);
   assert.match(main, /"麥克風已中斷，請重新開始"/);
   assert.match(main, /"字幕連線中斷，請重新開始"/);
+  assert.match(main, /\(code === "edison-request-outcome-unknown" \|\| code === "edison-request-rejected"\)\s*\? message/);
   assert.match(main, /setStatus\(reasonLabel, "error"\)/);
   assert.match(main, /els\.start\.disabled = !cleanupOk/);
   assert.match(main, /setAdvancedTuningDisabled\(false\)/);
   assert.match(main, /sessionId !== activeSessionId/);
+  const failureHandler = main.indexOf("async function failClosedCaptionSession");
+  const sessionInvalidation = main.indexOf("activeSessionId = 0; // immediately reject delayed", failureHandler);
+  const failureCleanup = main.indexOf("disposeCaptionResourcesSafely(", failureHandler);
+  const stopHandler = main.indexOf("async function stopSession");
+  const lateStopGuard = main.indexOf("if (sessionId !== activeSessionId) return;", stopHandler);
+  const stoppedStatus = main.indexOf('setStatus(cleanStop ? "已停止"', stopHandler);
+  assert(sessionInvalidation >= 0 && sessionInvalidation < failureCleanup);
+  assert(lateStopGuard >= 0 && lateStopGuard < stoppedStatus);
 });
 
 test("abnormal socket close stops capture; explicit stop still supports final drain", () => {

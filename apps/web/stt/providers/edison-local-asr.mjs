@@ -1,5 +1,5 @@
-import { captureAudioConstraints } from "./capture-profile.mjs?v=20261129-edison-input-vad1";
-import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
+import { captureAudioConstraints } from "./capture-profile.mjs?v=20261212-edison-outcome-unknown1";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown1";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;
@@ -154,22 +154,44 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   form.append("language", language);
   form.append("response_format", "verbose_json");
   form.append("task_class", "interactive");
-  const { response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
-    method: "POST",
-    body: form,
-    cache: "no-store",
-    credentials: "omit",
-    signal,
-  }, fetchImpl, requestTimeoutMs, async response => {
-    try {
-      return { response, result: await response.json() };
-    } catch (error) {
-      if (error?.name === "AbortError") throw error;
-      throw new Error("Edison 本機 ASR 回傳無法讀取的結果。");
-    }
-  });
+  let response;
+  let result;
+  try {
+    ({ response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    }, fetchImpl, requestTimeoutMs, async response => {
+      try {
+        return { response, result: await response.json() };
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        throw new Error("Edison 本機 ASR 回傳無法讀取的結果。");
+      }
+    }));
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") throw error;
+    const uncertain = new Error(
+      "Edison 本機連線中斷，無法確認這段音訊是否已受理；不會自動重送，也未轉送雲端。請確認服務狀態後，再由你明確重新開始。",
+    );
+    uncertain.code = "edison-request-outcome-unknown";
+    throw uncertain;
+  }
   if (!response.ok) {
-    throw new Error(typeof result?.detail === "string" ? result.detail : "Edison 本機轉錄失敗。");
+    const status = Number(response.status);
+    const detail = typeof result?.detail === "string" ? result.detail : "Edison 本機轉錄失敗。";
+    if (Number.isInteger(status) && status >= 400 && status < 500) {
+      const rejected = new Error(`Edison 明確拒絕此次本機轉錄 (HTTP ${status})：${detail} 未自動重送，也未轉送雲端。`);
+      rejected.code = "edison-request-rejected";
+      throw rejected;
+    }
+    const uncertain = new Error(
+      `Edison 回傳 HTTP ${Number.isInteger(status) ? status : "未知"}，無法確認這段音訊是否已受理：${detail} 不會自動重送，也未轉送雲端。`,
+    );
+    uncertain.code = "edison-request-outcome-unknown";
+    throw uncertain;
   }
   if (typeof result?.text !== "string" || (!result.text.trim() && result.no_speech !== true)) {
     throw new Error("Edison 本機 ASR 沒有回傳逐字稿。");
@@ -633,7 +655,11 @@ export class EdisonLocalAsrProvider {
         this.debug("segment-submit", `duration=${segment.duration.toFixed(2)}s; pending=${this.pendingSegments.length}`);
         const controller = new AbortController();
         this.requestAbort = controller;
-        const timeout = window.setTimeout(() => controller.abort(), 120_000);
+        let requestTimedOut = false;
+        const timeout = window.setTimeout(() => {
+          requestTimedOut = true;
+          controller.abort();
+        }, 120_000);
         try {
           const wav = encodeWav16kMono(segment.chunks);
           const result = await submitEdisonAudio({ endpoint: this.endpoint, model: this.model, wav,
@@ -662,10 +688,15 @@ export class EdisonLocalAsrProvider {
           this.debug("segment-complete", `model=${this.model}; audio=${Number(result.duration || segment.duration).toFixed(2)}s; pending=${this.pendingSegments.length}`);
         } catch (error) {
           if (generation !== this.generation || this.fatalError) break;
-          const message = error?.name === "AbortError"
-            ? "Edison 本機 ASR 等待逾時，已停止本機收音；請確認 Edison 服務與 GPU 狀態。"
+          const message = requestTimedOut
+            ? "Edison 本機 ASR 等待逾時，無法確認這段音訊是否已受理；不會自動重送，也未轉送雲端。請確認服務狀態後，再由你明確重新開始。"
+            : error?.name === "AbortError"
+              ? "Edison 本機 ASR 等待逾時，已停止本機收音；請確認 Edison 服務與 GPU 狀態。"
             : (error instanceof Error ? error.message : "Edison 本機轉錄失敗。");
-          await this.fail("edison-local-asr-failed", message, true);
+          const code = requestTimedOut ? "edison-request-outcome-unknown"
+            : ["edison-request-outcome-unknown", "edison-request-rejected"].includes(error?.code)
+              ? error.code : "edison-local-asr-failed";
+          await this.fail(code, message, true);
         } finally {
           window.clearTimeout(timeout);
           if (this.requestAbort === controller) this.requestAbort = null;
