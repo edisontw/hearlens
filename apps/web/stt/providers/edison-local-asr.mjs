@@ -1,5 +1,5 @@
-import { captureAudioConstraints } from "./capture-profile.mjs?v=20261212-edison-outcome-unknown1";
-import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown1";
+import { captureAudioConstraints } from "./capture-profile.mjs?v=20261212-edison-outcome-unknown2";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown2";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;

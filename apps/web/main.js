@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261212-edison-outcome-unknown1";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261212-edison-outcome-unknown1";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261212-edison-outcome-unknown1";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261212-edison-outcome-unknown1";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261212-edison-outcome-unknown1";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261212-edison-outcome-unknown1";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261212-edison-outcome-unknown1";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261212-edison-outcome-unknown2";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261212-edison-outcome-unknown2";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261212-edison-outcome-unknown2";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261212-edison-outcome-unknown2";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261212-edison-outcome-unknown2";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261212-edison-outcome-unknown2";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261212-edison-outcome-unknown2";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261212-edison-outcome-unknown1";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261212-edison-outcome-unknown1";
+} from "./caption-lifecycle.mjs?v=20261212-edison-outcome-unknown2";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261212-edison-outcome-unknown2";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261212-edison-outcome-unknown1";
+} from "./zh-display.js?v=20261212-edison-outcome-unknown2";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -21,38 +21,38 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261212-edison-outcome-unknown1";
+} from "./transcript-window.mjs?v=20261212-edison-outcome-unknown2";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261212-edison-outcome-unknown1";
+} from "./caption-size.mjs?v=20261212-edison-outcome-unknown2";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261212-edison-outcome-unknown1";
+} from "./caption-latency.mjs?v=20261212-edison-outcome-unknown2";
 import {
   captureAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261212-edison-outcome-unknown1";
-import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261212-edison-outcome-unknown1";
-import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown1";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown1";
+} from "./stt/providers/capture-profile.mjs?v=20261212-edison-outcome-unknown2";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261212-edison-outcome-unknown2";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown2";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown2";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261212-edison-outcome-unknown1";
+} from "./stt/providers/quick-presets.mjs?v=20261212-edison-outcome-unknown2";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261212-edison-outcome-unknown1";
+} from "./stt/providers/tuning-profile.mjs?v=20261212-edison-outcome-unknown2";
 
-const BUILD_ID = "20261212-edison-outcome-unknown1";
+const BUILD_ID = "20261212-edison-outcome-unknown2";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
