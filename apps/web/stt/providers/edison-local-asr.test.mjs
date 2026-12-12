@@ -1286,3 +1286,36 @@ test("a failed local request fail-stops without retry, then an explicit restart 
     else delete globalThis.navigator;
   }
 });
+
+test("Edison fatal cleanup still reports failure when track and AudioContext teardown throw", async () => {
+  const errors = [];
+  const statuses = [];
+  let trackStopCalls = 0;
+  let contextCloseCalls = 0;
+  const provider = new EdisonLocalAsrProvider({
+    onError: value => errors.push(value),
+    onStatus: value => statuses.push(value),
+  });
+  provider.stream = { getTracks: () => [{ stop() {
+    trackStopCalls += 1;
+    throw new Error("synthetic track stop failure");
+  } }] };
+  provider.audioContext = {
+    state: "running",
+    async close() {
+      contextCloseCalls += 1;
+      throw new Error("synthetic AudioContext close failure");
+    },
+  };
+
+  await provider.fail("synthetic-capture-failure", "synthetic capture failure", true);
+
+  assert.equal(trackStopCalls, 1, "capture track cleanup is attempted");
+  assert.equal(contextCloseCalls, 1, "AudioContext cleanup continues after track cleanup fails");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].code, "synthetic-capture-failure");
+  assert.equal(errors[0].fatal, true);
+  assert.equal(statuses.at(-1).state, "error");
+  assert.equal(statuses.at(-1).label, "synthetic capture failure");
+  await provider.dispose();
+});

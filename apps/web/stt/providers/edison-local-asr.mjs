@@ -622,10 +622,14 @@ export class EdisonLocalAsrProvider {
     this.audioTracks = [];
     const stream = this.stream;
     this.stream = null;
-    for (const track of stream?.getTracks?.() ?? []) track.stop();
+    for (const track of stream?.getTracks?.() ?? []) {
+      try { track.stop(); } catch { /* best-effort cleanup must not suppress provider state */ }
+    }
     const context = this.audioContext;
     this.audioContext = null;
-    if (context && context.state !== "closed") await context.close();
+    if (context && context.state !== "closed") {
+      try { await context.close(); } catch { /* best-effort cleanup must not suppress provider state */ }
+    }
   }
 
   async stop() {
