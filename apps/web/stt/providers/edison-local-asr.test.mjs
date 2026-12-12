@@ -224,6 +224,41 @@ test("Edison submit accepts an explicit no-speech result without inventing capti
   assert.equal(result.text, "");
 });
 
+test("an explicit HTTP 4xx refusal remains rejected when its response body times out", async () => {
+  const callerAbort = new AbortController();
+  let requestSignal;
+  let transcriptionPosts = 0;
+  const pending = submitEdisonAudio({
+    endpoint: "http://127.0.0.1:8765",
+    model: "breeze-asr-26-q5",
+    wav: encodeWav16kMono([new Float32Array([0, 0])]),
+    signal: callerAbort.signal,
+    requestTimeoutMs: 10,
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith("/health")) return { ok: true };
+      transcriptionPosts += 1;
+      requestSignal = options.signal;
+      return { ok: false, status: 422, json: () => new Promise((_resolve, reject) => {
+        requestSignal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+      }) };
+    },
+  });
+  try {
+    await assert.rejects(pending, error => {
+      assert.equal(error.code, "edison-request-rejected");
+      assert.match(error.message, /明確拒絕.*HTTP 422/);
+      assert.match(error.message, /未自動重送/);
+      assert.match(error.message, /未轉送雲端/);
+      return true;
+    });
+    assert.equal(requestSignal.aborted, true);
+    assert.equal(transcriptionPosts, 1);
+  } finally {
+    callerAbort.abort();
+    await pending.catch(() => {});
+  }
+});
+
 test("an Edison transcription response body remains covered by its request timeout", async () => {
   const callerAbort = new AbortController();
   let requestSignal;

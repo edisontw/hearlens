@@ -155,6 +155,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   form.append("response_format", "verbose_json");
   form.append("task_class", "interactive");
   let response;
+  let receivedResponse;
   let result;
   try {
     ({ response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
@@ -164,6 +165,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
       credentials: "omit",
       signal,
     }, fetchImpl, requestTimeoutMs, async response => {
+      receivedResponse = response;
       try {
         return { response, result: await response.json() };
       } catch (error) {
@@ -173,6 +175,14 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
     }));
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error;
+    const receivedStatus = Number(receivedResponse?.status);
+    if (Number.isInteger(receivedStatus) && receivedStatus >= 400 && receivedStatus < 500) {
+      const rejected = new Error(
+        `Edison 明確拒絕此次本機轉錄 (HTTP ${receivedStatus})：錯誤回應內容無法讀取。未自動重送，也未轉送雲端。`,
+      );
+      rejected.code = "edison-request-rejected";
+      throw rejected;
+    }
     const uncertain = new Error(
       "Edison 本機連線中斷，無法確認這段音訊是否已受理；不會自動重送，也未轉送雲端。請確認服務狀態後，再由你明確重新開始。",
     );
