@@ -21,7 +21,7 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261212-edison-outcome-unknown3";
+} from "./transcript-window.mjs?v=20261213-local-meeting-export";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
@@ -51,8 +51,9 @@ import {
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
 } from "./stt/providers/tuning-profile.mjs?v=20261212-edison-outcome-unknown3";
+import { formatLocalMeetingTranscript } from "./local-meeting-transcript.mjs?v=20261213-local-meeting-export";
 
-const BUILD_ID = "20261212-edison-outcome-unknown3";
+const BUILD_ID = "20261213-local-meeting-export";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
@@ -89,8 +90,10 @@ function readRuntimeSttConfig() {
   });
 
   const tokenUrl = (params.get("token") || DEFAULT_GEMINI_TOKEN_URL).trim();
+  const resolvedProvider = resolveSttProviderId(provider, tokenUrl);
   return {
-    provider: resolveSttProviderId(provider, tokenUrl),
+    provider: resolvedProvider,
+    localMeeting: resolvedProvider === STT_PROVIDER_IDS.EDISON_LOCAL && params.get("meeting") === "local",
     tokenUrl,
     websocketUrl: (params.get("ws") || "").trim(),
     edisonUrl: (params.get("edison") || "http://127.0.0.1:8765").trim(),
@@ -115,6 +118,11 @@ const els = {
   sttProvider: document.querySelector("#stt-provider"),
   edisonModel: document.querySelector("#edison-model"),
   edisonLanguage: document.querySelector("#edison-language"),
+  localMeetingMode: document.querySelector("#local-meeting-mode"),
+  localMeetingPanel: document.querySelector("#local-meeting-panel"),
+  localMeetingExport: document.querySelector("#local-meeting-export"),
+  localMeetingNew: document.querySelector("#local-meeting-new"),
+  localMeetingStatus: document.querySelector("#local-meeting-status"),
   edisonModelControls: document.querySelector("#edison-model-controls"),
   edisonInputControls: document.querySelector("#edison-input-controls"),
   audioInputDevice: document.querySelector("#audio-input-device"),
@@ -195,6 +203,10 @@ function syncRecognitionProviderControls() {
   if (els.sttProvider) els.sttProvider.value = runtimeSttConfig.provider;
   if (els.edisonModel) els.edisonModel.value = runtimeSttConfig.edisonModel;
   if (els.edisonLanguage) els.edisonLanguage.value = runtimeSttConfig.edisonLanguageMode;
+  if (els.localMeetingMode) els.localMeetingMode.checked = runtimeSttConfig.localMeeting;
+  if (els.localMeetingPanel) els.localMeetingPanel.hidden = !runtimeSttConfig.localMeeting;
+  if (els.copyCompleteTranscript) els.copyCompleteTranscript.hidden = runtimeSttConfig.localMeeting;
+  if (els.downloadCompleteTranscript) els.downloadCompleteTranscript.hidden = runtimeSttConfig.localMeeting;
   const local = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL;
   if (els.edisonModelControls) els.edisonModelControls.hidden = !local;
   if (els.edisonInputControls) els.edisonInputControls.hidden = !local;
@@ -214,10 +226,13 @@ function applyRecognitionProviderSettings() {
   if (local) {
     url.searchParams.set("edisonModel", els.edisonModel?.value || "breeze-asr-26-q5");
     url.searchParams.set("edisonLanguage", els.edisonLanguage?.value || "auto");
+    if (els.localMeetingMode?.checked) url.searchParams.set("meeting", "local");
+    else url.searchParams.delete("meeting");
   } else {
     url.searchParams.delete("edisonModel");
     url.searchParams.delete("edisonLanguage");
     url.searchParams.delete("edison");
+    url.searchParams.delete("meeting");
   }
   url.searchParams.delete("_build");
   window.location.assign(url);
@@ -227,6 +242,7 @@ syncRecognitionProviderControls();
 els.sttProvider?.addEventListener("change", applyRecognitionProviderSettings);
 els.edisonModel?.addEventListener("change", applyRecognitionProviderSettings);
 els.edisonLanguage?.addEventListener("change", applyRecognitionProviderSettings);
+els.localMeetingMode?.addEventListener("change", applyRecognitionProviderSettings);
 
 async function refreshAudioInputs() {
   if (!els.audioInputDevice) return;
@@ -513,6 +529,8 @@ const displayFinals = []; // Only recent confirmed text visible since last scree
 let lastDisplayFinal = null; // Final-only retained caption, never a partial.
 let captionManuallyCleared = false;
 const sessionFinals = [];
+let localMeetingTranscriptReady = false;
+let sessionTranscriptIncomplete = false;
 let recallView = "recent";
 let reviewVisibleCount = SESSION_REVIEW_PAGE_SIZE;
 let lastFullReviewSignature = "";
@@ -947,7 +965,7 @@ function renderCaption() {
   syncCaptionRefreshTimer();
 }
 
-function addFinalTranscript(text, rawText = text) {
+function addFinalTranscript(text, rawText = text, timestamp = Date.now()) {
   const clean = text.trim();
   if (!clean) return;
   const now = Date.now();
@@ -955,6 +973,7 @@ function addFinalTranscript(text, rawText = text) {
     text: clean,
     rawText: rawText.trim(),
     time: now,
+    segmentTime: typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : now,
   };
   transcript.push(item);
   displayFinals.push(item);
@@ -969,6 +988,7 @@ function addFinalTranscript(text, rawText = text) {
   }
   sessionFinals.push(item);
   syncCompleteTranscriptCopyButton();
+  syncLocalMeetingControls();
   rememberRecognizedText(clean, now);
   trimTranscript(now);
   while (displayFinals.length && now - displayFinals[0].time > ROLLING_WINDOW_MS) {
@@ -1122,6 +1142,28 @@ function syncCompleteTranscriptCopyButton() {
   if (els.downloadCompleteTranscript) els.downloadCompleteTranscript.disabled = empty;
 }
 
+function syncLocalMeetingControls() {
+  if (!runtimeSttConfig.localMeeting) return;
+  const busy = Boolean(activeSessionId || captionStartupPending || captionStopRequested);
+  const hasFinals = sessionFinals.length > 0;
+  if (els.localMeetingExport) {
+    els.localMeetingExport.disabled = busy || !localMeetingTranscriptReady || !hasFinals;
+  }
+  if (els.localMeetingNew) els.localMeetingNew.disabled = busy || !hasFinals;
+  if (!els.localMeetingStatus) return;
+  if (busy) {
+    els.localMeetingStatus.textContent = "聆聽／收尾中；字幕只暫存在此分頁，停止後才可匯出。";
+  } else if (!hasFinals) {
+    els.localMeetingStatus.textContent = "尚無已確認字幕；按「開始聆聽」開始本機會議。";
+  } else if (!localMeetingTranscriptReady) {
+    els.localMeetingStatus.textContent = "等待本機辨識佇列完成。";
+  } else if (sessionTranscriptIncomplete) {
+    els.localMeetingStatus.textContent = "辨識曾中斷；可匯出已確認字幕，內容可能不完整。";
+  } else {
+    els.localMeetingStatus.textContent = "已停止收音並完成本機佇列；可匯出完整字幕。";
+  }
+}
+
 async function copyCompleteTranscript() {
   // Only finalized text from this one session; never interims or debug logs.
   const text = completeSessionTranscriptText(sessionFinals);
@@ -1172,6 +1214,61 @@ function downloadCompleteTranscript() {
     link?.remove();
     if (objectUrl) window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   }
+}
+
+function exportLocalMeetingTranscript() {
+  if (!runtimeSttConfig.localMeeting || activeSessionId || captionStartupPending ||
+      captionStopRequested || !localMeetingTranscriptReady) return;
+  const text = formatLocalMeetingTranscript(sessionFinals,
+    { incomplete: sessionTranscriptIncomplete });
+  if (!text) return;
+  let objectUrl = null;
+  let link = null;
+  try {
+    const blob = new Blob(["\uFEFF", text], { type: "text/plain;charset=utf-8" });
+    objectUrl = URL.createObjectURL(blob);
+    link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = "hearlens-local-meeting-" + new Date().toISOString().slice(0, 10) + ".txt";
+    document.body.append(link);
+    link.click();
+    if (els.localMeetingStatus) {
+      els.localMeetingStatus.textContent = sessionTranscriptIncomplete
+        ? "已要求匯出已確認字幕；檔案已標示本次可能不完整。"
+        : "已要求匯出本次已確認字幕；請確認瀏覽器下載結果並妥善保管。";
+    }
+  } catch {
+    if (els.localMeetingStatus) els.localMeetingStatus.textContent = "瀏覽器無法下載；字幕仍留在此分頁，可再試一次。";
+  } finally {
+    link?.remove();
+    if (objectUrl) window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+}
+
+function clearLocalMeetingForNewSession() {
+  if (!runtimeSttConfig.localMeeting || activeSessionId || captionStartupPending || captionStopRequested) return;
+  if (!sessionFinals.length) return;
+  if (!window.confirm("另開新會議會清除本次只留在分頁、尚未匯出的字幕。請先匯出需要保留的內容。確定清除並另開新會議？")) return;
+
+  sessionFinals.length = 0;
+  transcript.length = 0;
+  displayFinals.length = 0;
+  lastDisplayFinal = null;
+  lastRecognizedText = "";
+  lastRecognizedAt = 0;
+  interimText = "";
+  rawInterimText = "";
+  lastInterimAt = null;
+  localMeetingTranscriptReady = false;
+  sessionTranscriptIncomplete = false;
+  reviewVisibleCount = SESSION_REVIEW_PAGE_SIZE;
+  lastFullReviewSignature = "";
+  captionManuallyCleared = true;
+  if (els.recallCopyStatus) els.recallCopyStatus.textContent = "";
+  syncCompleteTranscriptCopyButton();
+  updateCaptionDisplay("");
+  if (els.recallPanel && !els.recallPanel.hidden) renderRecall();
+  syncLocalMeetingControls();
 }
 
 async function copyRecentTranscript() {
@@ -1264,7 +1361,7 @@ function parsedDiagnostics() {
 }
 
 function buildTestReport() {
-  return {
+  const report = {
     schema: "hearlens-test-report-v1",
     createdAt: new Date().toISOString(),
     buildId: BUILD_ID,
@@ -1298,6 +1395,16 @@ function buildTestReport() {
     finalTranscript: sessionFinals.map((item) => item.text).join(" ").trim(),
     eventLog: [...reportDebugLines],
   };
+  if (runtimeSttConfig.localMeeting) {
+    if (!localMeetingTranscriptReady) {
+      report.transcript = [];
+      report.finalTranscript = "";
+      report.transcriptState = "awaiting-local-stop";
+    } else {
+      report.transcriptState = sessionTranscriptIncomplete ? "incomplete" : "complete";
+    }
+  }
+  return report;
 }
 
 async function copyTestReport() {
@@ -1400,11 +1507,17 @@ async function releaseDiagnosticCapture(label = "已釋放") {
 // Preserve already finalized text and keep the provider's diagnostic visible.
 async function failClosedCaptionSession(expectedSessionId, message, code) {
   if (expectedSessionId !== activeSessionId) return;
+  if (runtimeSttConfig.localMeeting) {
+    sessionTranscriptIncomplete = true;
+    localMeetingTranscriptReady = false;
+    captionStopRequested = true;
+  }
   clearCaptionHealthHint();
   captionStartupPending = false;
   els.stop.textContent = "停止聆聽";
   captionScreenWakeLock.stop();
   activeSessionId = 0; // immediately reject delayed partial/final/status callbacks
+  syncLocalMeetingControls();
   els.start.disabled = true;
   els.stop.disabled = true;
   if (els.quickPreset) els.quickPreset.disabled = true;
@@ -1437,6 +1550,12 @@ async function failClosedCaptionSession(expectedSessionId, message, code) {
     (phase, error) => appendSttLog("S" + expectedSessionId + " " + phase +
       "-cleanup-error " + (error instanceof Error ? error.message : "unknown")),
   )) && !diagnosticCleanupFailed;
+  if (runtimeSttConfig.localMeeting) {
+    if (!cleanupOk) sessionTranscriptIncomplete = true;
+    captionStopRequested = false;
+    localMeetingTranscriptReady = true;
+    syncLocalMeetingControls();
+  }
   interimText = "";
   rawInterimText = "";
   lastInterimAt = null;
@@ -1500,6 +1619,7 @@ async function startSession() {
   activeSessionId = sessionId;
   captionStopRequested = false;
   captionStartupPending = true;
+  syncLocalMeetingControls();
   activeInputProfile = null;
   activeCaptureSettings = null;
   activeCaptionLatency = createCaptionLatencyTelemetry(Date.now());
@@ -1618,7 +1738,7 @@ async function startSession() {
     interimText = "";
     lastInterimAt = null;
     rememberRecognizedText(displayText, timestamp);
-    addFinalTranscript(displayText, text);
+    addFinalTranscript(displayText, text, timestamp);
   };
 
   sttProvider = createSttProvider({
@@ -1730,6 +1850,9 @@ async function startSession() {
   // A rejected permission/token/socket attempt leaves old finals intact.
   sessionFinals.length = 0;
   syncCompleteTranscriptCopyButton();
+  localMeetingTranscriptReady = false;
+  sessionTranscriptIncomplete = false;
+  syncLocalMeetingControls();
   reviewVisibleCount = SESSION_REVIEW_PAGE_SIZE;
   lastFullReviewSignature = "";
   if (els.recallCopyStatus) els.recallCopyStatus.textContent = "";
@@ -1800,6 +1923,7 @@ async function cancelStartupSession() {
   appendSttLog("S" + sessionId +
     (cleanupOk ? " startup-cancelled" : " startup-cancel-cleanup-failed"));
   captionStopRequested = false;
+  syncLocalMeetingControls();
   syncCaptionRefreshTimer();
 }
 
@@ -1809,6 +1933,7 @@ async function stopSession() {
   clearCaptionHealthHint();
   captionScreenWakeLock.stop();
   captionStopRequested = true;
+  syncLocalMeetingControls();
   els.stop.disabled = true;
   setStatus("停止中…");
   appendSttLog("S" + sessionId + " stop-request");
@@ -1839,6 +1964,10 @@ async function stopSession() {
     ? "" : "字幕會顯示在這裡。"));
   els.diagMic.textContent = "未使用";
   activeSessionId = 0;
+  if (runtimeSttConfig.localMeeting) {
+    if (!cleanStop) sessionTranscriptIncomplete = true;
+    localMeetingTranscriptReady = true;
+  }
   // If cleanup failed, require a page reload rather than risk a second
   // microphone capture while the old browser resource is uncertain.
   els.start.disabled = !cleanStop;
@@ -1854,6 +1983,7 @@ async function stopSession() {
     cleanStop ? "idle" : "error");
   appendSttLog("S" + sessionId + (cleanStop ? " session-stopped" : " session-stop-failed"));
   captionStopRequested = false;
+  syncLocalMeetingControls();
   syncCaptionRefreshTimer();
 }
 
@@ -1879,11 +2009,19 @@ async function cleanupFailedStart(error) {
   )) && !diagnosticCleanupFailed;
   activeSessionId = 0;
   lastInterimAt = null;
+  syncLocalMeetingControls();
   syncCaptionRefreshTimer();
   return cleanupOk;
 }
 
 els.start.addEventListener("click", async () => {
+  if (runtimeSttConfig.localMeeting && sessionFinals.length) {
+    setStatus("請先匯出或另開新會議", "error");
+    if (els.localMeetingStatus) {
+      els.localMeetingStatus.textContent = "本次仍有字幕；先匯出，或按「另開新會議」並確認清除，避免覆蓋未匯出內容。";
+    }
+    return;
+  }
   const expectedSessionId = sessionCounter + 1;
   try {
     await startSession();
@@ -1947,6 +2085,8 @@ els.clearCaption?.addEventListener("click", () => {
   updateCaptionDisplay("");
   syncCaptionRefreshTimer();
 });
+els.localMeetingExport?.addEventListener("click", exportLocalMeetingTranscript);
+els.localMeetingNew?.addEventListener("click", clearLocalMeetingForNewSession);
 els.recall.addEventListener("click", showRecall);
 els.recallRecent?.addEventListener("click", () => chooseRecallView("recent"));
 els.recallComplete?.addEventListener("click", () => chooseRecallView("session"));
@@ -1967,6 +2107,7 @@ els.copyCompleteTranscript?.addEventListener("click", () => {
 });
 els.downloadCompleteTranscript?.addEventListener("click", downloadCompleteTranscript);
 syncCompleteTranscriptCopyButton();
+syncLocalMeetingControls();
 for (const button of els.captionSizeButtons) {
   button.addEventListener("click", () => {
     applyCaptionSize(button.dataset.captionSize);

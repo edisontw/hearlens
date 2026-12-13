@@ -9,7 +9,7 @@
       content="HearLens caption-first hearing-assistance research prototype"
     />
     <title>HearLens Hearing Lab</title>
-    <link rel="stylesheet" href="./styles.css?v=20261212-edison-outcome-unknown3" />
+    <link rel="stylesheet" href="./styles.css?v=20261213-local-meeting-export" />
   </head>
   <body>
     <main class="shell">
@@ -43,6 +43,16 @@
           <button id="start" class="primary" type="button" aria-describedby="stt-privacy-notice">開始聆聽</button>
           <button id="stop" class="secondary stop-action" type="button" disabled>停止聆聽</button>
         </div>
+
+        <section id="local-meeting-panel" class="local-meeting-panel" aria-labelledby="local-meeting-title" hidden>
+          <h3 id="local-meeting-title">本機會議逐字稿</h3>
+          <p>只保留本次已確認字幕於此分頁記憶體；停止後會等候 Edison 本機佇列完成，再匯出含相對時間的 UTF-8 文字檔。HearLens 不另行錄存音訊；Edison 音檔仍依本機服務任務保留規則清理。沒有講者標籤。</p>
+          <div class="actions">
+            <button id="local-meeting-export" class="secondary" type="button" disabled>匯出完整逐字稿</button>
+            <button id="local-meeting-new" class="text-button" type="button" disabled>另開新會議</button>
+          </div>
+          <p id="local-meeting-status" role="status" aria-live="polite"></p>
+        </section>
 
         <p id="screen-awake-status" class="wake-lock-hint" aria-live="polite">開始聆聽時會嘗試保持螢幕開啟（可能增加耗電）。</p>
         <label class="background-listening-option">
@@ -95,6 +105,11 @@
               <option value="zh">華語提示</option>
               <option value="en">英文提示</option>
             </select>
+            <label class="local-meeting-mode-option" for="local-meeting-mode">
+              <input id="local-meeting-mode" type="checkbox" />
+              啟用本機會議逐字稿模式
+            </label>
+            <p>僅在明確選取 Edison 後啟用；整場字幕只留在此分頁，停止收音後可手動匯出。</p>
           </div>
           <div id="edison-input-controls" hidden>
             <label for="audio-input-device">麥克風輸入裝置</label>
@@ -335,6 +350,6 @@
       </section>
     </main>
 
-    <script type="module" src="./main.js?v=20261212-edison-outcome-unknown3"></script>
+    <script type="module" src="./main.js?v=20261213-local-meeting-export"></script>
   </body>
 </html>
