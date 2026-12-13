@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261212-edison-outcome-unknown3";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261212-edison-outcome-unknown3";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261212-edison-outcome-unknown3";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261212-edison-outcome-unknown3";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261212-edison-outcome-unknown3";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261212-edison-outcome-unknown3";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261212-edison-outcome-unknown3";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261213-local-meeting-export";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261213-local-meeting-export";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261213-local-meeting-export";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261213-local-meeting-export";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261213-local-meeting-export";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261213-local-meeting-export";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261213-local-meeting-export";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261212-edison-outcome-unknown3";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261212-edison-outcome-unknown3";
+} from "./caption-lifecycle.mjs?v=20261213-local-meeting-export";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261213-local-meeting-export";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261212-edison-outcome-unknown3";
+} from "./zh-display.js?v=20261213-local-meeting-export";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -26,31 +26,31 @@ import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261212-edison-outcome-unknown3";
+} from "./caption-size.mjs?v=20261213-local-meeting-export";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261212-edison-outcome-unknown3";
+} from "./caption-latency.mjs?v=20261213-local-meeting-export";
 import {
   captureAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261212-edison-outcome-unknown3";
-import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261212-edison-outcome-unknown3";
-import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261212-edison-outcome-unknown3";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261212-edison-outcome-unknown3";
+} from "./stt/providers/capture-profile.mjs?v=20261213-local-meeting-export";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261213-local-meeting-export";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261213-local-meeting-export";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261213-local-meeting-export";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261212-edison-outcome-unknown3";
+} from "./stt/providers/quick-presets.mjs?v=20261213-local-meeting-export";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261212-edison-outcome-unknown3";
+} from "./stt/providers/tuning-profile.mjs?v=20261213-local-meeting-export";
 import { formatLocalMeetingTranscript } from "./local-meeting-transcript.mjs?v=20261213-local-meeting-export";
 
 const BUILD_ID = "20261213-local-meeting-export";

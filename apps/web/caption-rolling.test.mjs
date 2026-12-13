@@ -30,7 +30,7 @@ test("session reports keep full finals despite rolling display expiration", () =
   assert.match(main, /finalTranscript: sessionFinals\.map/);
   assert.match(main, /transcript\.length = 0;/);
   assert.doesNotMatch(recent, /\.splice\(|\.shift\(|\.pop\(/);
-  assert.match(main, /captionStopRequested = false;\s*syncCaptionRefreshTimer\(\)/);
+  assert.match(main, /captionStopRequested = false;\s*syncLocalMeetingControls\(\);\s*syncCaptionRefreshTimer\(\)/);
 });
 
 test("rolling caption version is consistent across browser assets", () => {

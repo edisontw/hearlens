@@ -57,6 +57,7 @@ test("AUTO resolves before microphone permission and names the actual cloud prov
   assert.match(captionSttPrivacyNotice(resolveSttProviderId("auto", token)), /Google Gemini/);
   assert.match(captionSttPrivacyNotice(resolveSttProviderId("auto", "")), /瀏覽器/);
   const main = readFileSync("apps/web/main.js", "utf8");
-  assert.match(main, /provider: resolveSttProviderId\(provider, tokenUrl\)/);
+  assert.match(main, /const resolvedProvider = resolveSttProviderId\(provider, tokenUrl\)/);
+  assert.match(main, /provider: resolvedProvider/);
   assert(main.indexOf("不支援的語音辨識選項") < main.indexOf("const diagnosticStream = await navigator.mediaDevices.getUserMedia"));
 });
