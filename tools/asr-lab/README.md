@@ -31,6 +31,16 @@ Run a separate service instance with the allowlisted `EDISON_ASR_COMPUTE_TYPE=in
 
 For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash and run metadata; it drops transcript text before writing.
 
+## Native cache-aware streaming candidate
+
+`benchmark_nemotron_capi.py` uses NVIDIA NeMo-Speech.cpp's C streaming API with the pinned Nemotron 3.5 ASR model. It verifies the model filename, size and SHA-256 against the selected runtime's model index, requests an explicit CUDA device, and feeds the locked fixture as paced mono float32 PCM chunks. The input PCM chunk cadence (`--chunk-ms 100`) is separate from the model's streaming window (`--model-chunk-seconds 0.16`, matching the installed runtime example). `--pace realtime` is the default; `--pace fast` is only for functional smoke tests. The runner requires Windows, the matching local NeMo-Speech.cpp CUDA runtime, its already-present model artifact, FFmpeg and the existing NumPy/Node dependencies. It does not download anything, open a microphone, write raw audio or persist transcript text. Reports must go outside the checkout.
+
+Example for the isolated Edison host installation (use a new output filename each run):
+
+    python tools/asr-lab/benchmark_nemotron_capi.py --runtime-bin "D:\\AIData\\benchmarks\\asr-development-lab-20261215-nemotron\\runtime\\nemo-speech-0.3.1-windows-x86_64-cuda\\bin" --model "D:\\AIData\\benchmarks\\asr-development-lab-20261215-nemotron\\models\\nemotron-3.5-asr-streaming-0.6b.q8_0.gguf" --ffmpeg "D:\\AI\\Apps\\ffmpeg\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe" --language zh-CN --chunk-ms 100 --model-chunk-seconds 0.16 --rnnt-right-context 1 --pace realtime --repeats 3 --out "D:\\AIData\\benchmarks\\asr-development-lab-20261215-nemotron\\results\\nemotron-100ms-context1.json"
+
+The first stream is reported separately from three warm streams. `compute_rtf` counts calls that push PCM and drain results; `paced_wall_rtf` includes realtime pacing and overhead. First-partial latency is measured from the detected start of the first active chunk, and final latency from delivery of the last active chunk (energy threshold is explicit in each report). Those timestamps are digital fixture measurements, not microphone or network latency. A single undocumented-origin fixture is not an independent Taiwan Mandarin evaluation set. The report records a VRAM increase as evidence that the CUDA-targeted recognizer allocated GPU memory; absent that evidence, it fails. The C API has no fallback counter, so the report labels silent CPU fallback count as not instrumented instead of claiming a verified zero.
+
 ## Next rounds (no manual input required until physical verification)
 
 1. Digital baseline: CPU/GPU/compute modes; capture logs, model versions, source hash and failure reason.

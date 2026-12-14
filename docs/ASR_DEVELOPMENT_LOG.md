@@ -1,6 +1,6 @@
 # HearLens × Edison ASR autonomous development log
 
-Updated 2026-12-15 (Asia/Taipei). Work remains in progress on HearLens PR #172 and an isolated local Edison worktree. No production service or assistive audio path was changed.
+Updated 2026-12-15 (Asia/Taipei). HearLens PR #172 was merged at `4899e7f8e9aba54e6de23f497bad9a7de2871ce4`, and opt-in local-caption PR #156 at `a53ebe0e00db47455b4bbf6f30a7ca7d194c5326`. Follow-up lab work is isolated on `codex/asr-streaming-lab-20261215`; Edison service work remains in a separate local-only worktree. No production service or assistive audio path was changed.
 
 Status labels mean:
 
@@ -51,14 +51,31 @@ The CPU command uses the same prompt and decoding controls but runs direct offli
 
 The sanitized metrics are in [`asr-development-results/2026-12-15-round-01.json`](asr-development-results/2026-12-15-round-01.json). Local raw reports remain outside Git; the API runner does not save recognized text, and each test task is deleted.
 
+## Round 3 — Nemotron cache-aware streaming on RTX 3060
+
+**PASS, execution only:** NVIDIA NeMo-Speech.cpp v0.3.1 ran the pinned Nemotron 3.5 ASR streaming model through its native C streaming API on the RTX 3060. The runtime log explicitly reported `head=rnnt backend=CUDA0`; VRAM rose from 1,077 to 2,341 MiB (1,264 MiB delta), and sampled GPU utilization peaked at 88%. The 741,548,352-byte Q8 model matched runtime-index SHA-256 `a5c435f294eea8f88ce68dd27b8c3bfea7f777cb2fbba04fcd30eaa555f429ae`, revision `1c8deaecc64b91f034d73e08dd8b64625eb3395d`, license OpenMDW 1.1. The runtime example required a positive model streaming window; after the first configuration attempt failed before model load, the runner was corrected to 160 ms. Input PCM was delivered every 100 ms in real time; these are separate settings.
+
+Four complete 45.554-second runs (one first stream, three warm) had identical scores. C API creation/load wall time was 0.172 s after the local model file had been hash-read, so it is not a cold disk-start measurement. First-stream compute RTF was 0.210; warm compute RTF P95 was 0.237. P95 first partial was 0.537 s, and final after the last active chunk was 0.163 s. Each run emitted 273 partial updates, 8 final results and 170 changed partial revisions. Realtime paced wall RTF was 1.002 by construction, including the 1× feed clock. The result records explicit GPU allocation telemetry; the C API exposes no fallback counter, so silent CPU fallback count is **NOT TESTED**, not claimed as zero.
+
+**FAIL:** the model scored raw CER 40.43% (76 edits / 188 reference characters), key information 3/6 (50%), and the scorer's utterance coverage 0/9 on this single fixture. CER and key information fail the fixed targets. Latency and warm compute RTF meet the provisional digital-fixture targets, but the accuracy is much worse than the Faster-Whisper Turbo GPU API result on the same bytes (CER 22.34%, key information 6/6). Nemotron is therefore not selected as HearLens/Edison default based on this evidence. NVIDIA's model card lists Mandarin `zh-CN`, not a distinct `zh-TW` model locale; that is a candidate limitation, not proof of the cause of this result ([official model card](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)).
+
+**FAIL, corrected:** the first native C API creation used `chunk_size=0.0` and returned status 1, `invalid streaming geometry`. No model inference occurred and no transcript was produced. The installed v0.3.1 `asr.example.yaml` specifies `asr.streaming.chunk_size: 0.16`; the runner now follows that default and writes sanitized failure reports. The failed-attempt receipt and successful local report are retained under the host's ASR lab; the committed round JSON contains metrics only and was scanned for transcript keys and local paths.
+
+**NOT TESTED:** comparison to independent held-out Taiwan Mandarin speakers, true microphone/network latency, long-duration service behavior, concurrent sessions, browser captions, reconnect and HearLens UI. This is native library streaming, not Edison HTTP/WebSocket integration.
+
+After merging PR #156 into this worktree's baseline, `npm test` passed **383/383**. The three ASR Lab offline suites passed **4/4**, **6/6**, and **4/4**, and `git diff --check` passed. These checks do not change the model accuracy failures above.
+
+The sanitized machine-readable metrics are in [`asr-development-results/2026-12-15-round-03.json`](asr-development-results/2026-12-15-round-03.json). Reproduce with `benchmark_nemotron_capi.py` and the exact arguments recorded in the JSON. Runtime and model files remain outside Git.
+
 ## Model inventory and next work
 
 - **PASS inventory:** the Turbo model is present and executable. Separate local Qwen3-ASR and Breeze ASR weight files are present, but their licenses, language behavior and runnable service paths still need independent verification before A/B testing.
 - **BLOCKED:** separate Whisper `large-v3` weights are not present locally. No large model download was started.
+- PR #156 is merged; its local provider remains opt-in, with Gemini default. PR #150 remains a draft and unmergeable because its real checkpoint has not been exercised; leave it isolated.
 - **NOT TESTED:** Nemotron 3.5 0.6B, Cache-aware FastConformer, other streaming candidates, and Gemini Transcribe Live. Research rankings are hypotheses, not local results.
 - **NOT TESTED:** the fixed WAV's origin is undocumented. No public speech corpus has yet been selected and license-checked; no synthetic-speech result will be presented as human performance.
 - MeetFlow's HearLens import path has API/database assertions from a separate loopback run, but no browser UI, real ASR, canonical transcript or minutes assertion. It is not an end-to-end ASR acceptance.
 
-Next, publish the lab-only update to PR #172 and confirm checks before merging the tooling. Then verify the local Qwen/Breeze runtime and licenses, measure the exact HearLens OpenCC display-normalized score, and implement paced PCM streaming through the actual service before browser E2E. Keep translation and audio enhancement out of the acceptance path until streaming ASR is stable.
+Next, publish this isolated lab-only branch for CI review. Verify the installed Qwen3-ASR and Breeze models' model cards, licenses, and runnable paths without downloading extra weights; then decide whether either merits a same-corpus A/B. Measure the exact HearLens OpenCC display-normalized score and implement paced PCM streaming through the actual service before browser E2E. Keep translation and audio enhancement out of the acceptance path until streaming ASR is stable.
 
 **Edison intervention needed now:** none. A human acoustic acceptance will still be needed before making claims about microphone capture, real speakers, room noise or assistive hearing outcomes.
