@@ -1,9 +1,10 @@
-// Optional Windows acceptance runner. It needs a locally installed Playwright
-// package and Chromium, but neither is a runtime dependency of HearLens.
+// Optional Windows acceptance runner. It needs Playwright and either its
+// managed Chromium or a configured local Chromium-based browser.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -19,6 +20,15 @@ const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
 const MODEL = argValue("--model") || "whisper-large-v3-turbo";
 const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
+const BROWSER_EXECUTABLE = argValue("--browser-executable") || process.env.HEARLENS_BROWSER_EXECUTABLE || null;
+const REPORT_PATH = argValue("--report") ? resolve(argValue("--report")) : null;
+if (REPORT_PATH) {
+  const candidate = process.platform === "win32" ? REPORT_PATH.toLowerCase() : REPORT_PATH;
+  const root = process.platform === "win32" ? REPO_ROOT.toLowerCase() : REPO_ROOT;
+  if (candidate === root || candidate.startsWith(`${root}${sep}`)) {
+    throw new Error("--report must be outside the HearLens checkout");
+  }
+}
 if (!Number.isFinite(PLAY_SECONDS) || PLAY_SECONDS <= 0 || PLAY_SECONDS > 14_400) {
   throw new Error("--play-seconds must be between 0 and 14400");
 }
@@ -35,6 +45,20 @@ if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-support
 if (!Number.isFinite(INPUT_SCALE) || INPUT_SCALE <= 0 || INPUT_SCALE > 2) {
   throw new Error("--input-scale must be greater than 0 and no more than 2");
 }
+function readBuildMetadata() {
+  const runGit = args => execFileSync("git", ["-C", REPO_ROOT, ...args], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  try {
+    return {
+      commit: runGit(["rev-parse", "HEAD"]),
+      dirty: Boolean(runGit(["status", "--porcelain=v1", "--untracked-files=all"])),
+    };
+  } catch {
+    return { commit: null, dirty: null };
+  }
+}
+
 const MIME_TYPES = new Map([
   [".css", "text/css; charset=utf-8"], [".html", "text/html; charset=utf-8"],
   [".js", "text/javascript; charset=utf-8"], [".json", "application/json; charset=utf-8"],
@@ -164,7 +188,10 @@ async function main() {
     }
     assert.equal(outagePortRefused, true, "the interruption endpoint must be closed before the fail-stop check");
 
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({
+      headless: true,
+      ...(BROWSER_EXECUTABLE ? { executablePath: resolve(BROWSER_EXECUTABLE) } : {}),
+    });
     const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
     const locallyStubbedStaticAssets = [];
     await context.route("https://cdn.jsdelivr.net/**", async route => {
@@ -391,6 +418,30 @@ async function main() {
     assert.ok(timestampLabels.length > 0 && timestampLabels.every(label => label.trim()),
       "each reviewed subtitle must retain a displayed time label");
 
+    const mobilePage = await context.newPage();
+    await mobilePage.setViewportSize({ width: 390, height: 844 });
+    await mobilePage.goto(`${ORIGIN}/?stt=edison-local-asr&edison=${encodeURIComponent(EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
+    await mobilePage.locator("#caption").evaluate((element, text) => { element.textContent = text; }, uiResults.caption);
+    const mobileLayout = await mobilePage.evaluate(() => {
+      const caption = document.querySelector("#caption");
+      const rect = caption.getBoundingClientRect();
+      const style = getComputedStyle(caption);
+      return {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        captionVisible: style.display !== "none" && rect.height > 0,
+        captionFits: rect.left >= 0 && rect.right <= window.innerWidth,
+        captionWidth: Math.round(rect.width),
+        captionFontSize: style.fontSize,
+      };
+    });
+    assert.equal(mobileLayout.viewportWidth, 390);
+    assert.equal(mobileLayout.horizontalOverflow, false, "mobile page must not scroll horizontally");
+    assert.equal(mobileLayout.captionVisible, true, "mobile caption must remain visible");
+    assert.equal(mobileLayout.captionFits, true, "mobile caption must fit the viewport");
+    await mobilePage.close();
+
     const outagePage = await context.newPage();
     const outageRemoteRequests = [];
     outagePage.on("request", request => {
@@ -431,6 +482,8 @@ async function main() {
     const timestampEnds = allSegments.map(item => item.end);
     report = {
       evidence: "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
+      build: readBuildMetadata(),
+      browser: { engine: "chromium", version: browser.version(), executableSource: BROWSER_EXECUTABLE ? "configured" : "playwright-managed" },
       origin: ORIGIN,
       externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
       edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
@@ -440,7 +493,7 @@ async function main() {
         sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
         inputAmplitudeScale: INPUT_SCALE },
       vadSegments: uiResults.requests.length,
-      transcriptText: uiResults.caption,
+      transcriptCharacters: uiResults.caption.length,
       vadInput: {
         samples: uiResults.inputLevels.length,
         rawRmsDbfs: summarize(uiResults.inputLevels.map(item => item.rawRmsDbfs).filter(Number.isFinite)),
@@ -478,6 +531,7 @@ async function main() {
         averageHandlerWaitMs: Number((uiResults.requests.reduce((sum, item) => sum + item.handlerWaitMs, 0) /
           uiResults.requests.length).toFixed(1)),
       },
+      mobileLayout,
       captionUi: { statusAfterStop: uiResults.status, domUpdates: uiResults.captionChanges,
         state: uiResults.statusState, sourceEndedEvent: uiResults.sourceEndedEvent,
         diagnostic: uiResults.diagnostic,
@@ -512,12 +566,21 @@ async function main() {
     }
     const deletedTaskIds = [];
     const cleanupFailureIds = [];
+    const verifiedNotFoundIds = [];
     for (const id of taskIds) {
       const cleanup = await fetch(`${EDISON}/api/v1/tasks/${id}`, { method: "DELETE" }).catch(() => null);
-      if (cleanup?.ok) deletedTaskIds.push(id);
-      else {
+      if (cleanup?.ok) {
+        const verify = await fetch(`${EDISON}/api/v1/tasks/${id}`).catch(() => null);
+        if (verify?.status === 404) {
+          deletedTaskIds.push(id);
+          verifiedNotFoundIds.push(id);
+        } else {
+          cleanupFailureIds.push(id);
+          process.stderr.write(`WARNING: task deletion was not verified as 404\n`);
+        }
+      } else {
         cleanupFailureIds.push(id);
-        process.stderr.write(`WARNING: failed to delete Edison task ${id}\n`);
+        process.stderr.write(`WARNING: failed to delete an Edison task\n`);
       }
     }
     await browser?.close();
@@ -525,10 +588,32 @@ async function main() {
     if (report) {
       const gpuAfter = await fetch(`${EDISON}/v1/system/gpu`).then(response => response.json()).catch(() => null);
       if (gpuAfter) report.gpu.afterMiB = { used: gpuAfter.used_mb, free: gpuAfter.free_mb };
-      report.cleanup = { deletedTaskIds: deletedTaskIds.length, allDeleted: cleanupFailureIds.length === 0 };
-      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      report.cleanup = {
+        deletedTaskIds: deletedTaskIds.length,
+        verifiedNotFound: verifiedNotFoundIds.length,
+        allDeleted: cleanupFailureIds.length === 0 && verifiedNotFoundIds.length === taskIds.size,
+      };
+      const serialized = JSON.stringify(report, null, 2) + "\n";
+      if (REPORT_PATH) {
+        await writeFile(REPORT_PATH, serialized, { flag: "wx" });
+        process.stdout.write(JSON.stringify({
+          reportSaved: true,
+          model: report.edison.model,
+          engine: report.edison.engine,
+          browser: report.browser,
+          vadSegments: report.vadSegments,
+          successfulResponses: report.audioCoverage.successfulResponses,
+          captionCharacters: report.transcriptCharacters,
+          mobileLayout: report.mobileLayout,
+          cleanup: report.cleanup,
+          serviceInterruption: report.serviceInterruption,
+        }) + "\n");
+      } else {
+        process.stdout.write(serialized);
+      }
     }
     if (cleanupFailureIds.length) process.exitCode = 1;
+    if (report && !report.cleanup?.allDeleted) process.exitCode = 1;
     if (report && report.captionUi?.state !== "idle") process.exitCode = 1;
   }
 }

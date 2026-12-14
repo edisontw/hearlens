@@ -27,7 +27,7 @@ With Edison running and idle on `127.0.0.1:8765`, its configured HearLens CORS o
 node tools/edison-live-acceptance.mjs
 ```
 
-The optional runner needs Playwright and its Chromium installation provisioned on the Windows host; they are intentionally not runtime dependencies of HearLens. It serves only the web app and fixed test WAV on IPv6 loopback `::1:8080`, then deletes every Edison task created by the run.
+The optional runner needs Playwright 1.56.0 (the version pinned by .github/workflows/audiogram-browser.yml) and either its managed Chromium or a configured local Chromium-based browser; neither is a runtime dependency of HearLens. If Playwright is absent in a checkout, install only the test package with `npm install --no-save --no-package-lock playwright@1.56.0`. With an existing Chrome or Chromium, set `HEARLENS_BROWSER_EXECUTABLE` or pass `--browser-executable`; no Playwright-managed browser download is needed. It serves only the web app and fixed test WAV on IPv6 loopback `::1:8080`, then deletes every Edison task and verifies each ID returns `404`. Use `--browser-executable <path>` (or `HEARLENS_BROWSER_EXECUTABLE`) to select an already-installed browser. `--report <path>` writes a report outside the repository; the report stores transcript character count, never the recognized text. It also checks the 390×844 caption layout.
 
 ## Evidence limits
 
