@@ -1,0 +1,590 @@
+{
+  "schema": "hearlens-nemotron-capi-stream-benchmark-v1",
+  "mode": "paced_pcm_fixture_no_microphone",
+  "execution_status": "PASS",
+  "source_id": "zh-tw-regression-v2",
+  "source_sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+  "source_origin_status": "NOT DOCUMENTED; one fixed regression fixture only",
+  "audio_duration_s": 45.554,
+  "sample_rate_hz": 16000,
+  "channels": 1,
+  "model": {
+    "filename": "nemotron-3.5-asr-streaming-0.6b.q8_0.gguf",
+    "size_bytes": 741548352,
+    "sha256": "a5c435f294eea8f88ce68dd27b8c3bfea7f777cb2fbba04fcd30eaa555f429ae",
+    "revision": "1c8deaecc64b91f034d73e08dd8b64625eb3395d",
+    "license": "NVIDIA Open Model License (OpenMDW 1.1)",
+    "repository": "nvidia/nemotron-3.5-asr-streaming-0.6b"
+  },
+  "runtime_version": "nemo-speech-asr 0.3.1",
+  "runtime_package": "NeMo-Speech.cpp v0.3.1 windows-x86_64-cuda",
+  "requested_device": "cuda:0",
+  "gpu_model_allocation_observed": "PASS",
+  "cuda_silent_cpu_fallbacks": "NOT INSTRUMENTED BY THE C API",
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060",
+    "total_mib": 12288
+  },
+  "config": {
+    "language": "zh-CN",
+    "rnnt_right_context": 1,
+    "chunk_ms": 100,
+    "endpoint_silence_ms": 800,
+    "model_chunk_seconds": 0.16,
+    "pace": "realtime",
+    "repeats": 3,
+    "activity_threshold_dbfs": -45.0
+  },
+  "decode_s": 0.0361,
+  "model_load_s": 0.1718,
+  "runs": [
+    {
+      "stream_wall_s": 45.661,
+      "compute_s": 9.5783,
+      "compute_rtf": 0.21026,
+      "paced_wall_rtf": 1.00235,
+      "first_partial_latency_ms": 509.9,
+      "final_after_last_active_ms": 160.9,
+      "activity_window": {
+        "first_s": 0.0,
+        "last_end_s": 45.5,
+        "active_chunks": 369
+      },
+      "activity_threshold_dbfs": -45.0,
+      "audio_chunk_ms": 100,
+      "events": {
+        "count": 281,
+        "partial": 273,
+        "final": 8,
+        "partial_revisions": 170
+      },
+      "audio_processed_s": 45.554,
+      "score": {
+        "schema": "hearlens-benchmark-score-v1",
+        "sourceId": "zh-tw-regression-v2",
+        "buildId": null,
+        "receiverDevice": null,
+        "distance": null,
+        "sourceVolume": null,
+        "preset": null,
+        "captureMode": null,
+        "cer": {
+          "edits": 76,
+          "referenceCharacters": 188,
+          "value": 0.40425531914893614
+        },
+        "keyFields": {
+          "matched": 3,
+          "total": 6,
+          "accuracy": 0.5,
+          "fields": [
+            {
+              "id": "date",
+              "label": "October 5",
+              "matched": true
+            },
+            {
+              "id": "meeting-time",
+              "label": "3 PM",
+              "matched": false
+            },
+            {
+              "id": "health-card",
+              "label": "health card",
+              "matched": false
+            },
+            {
+              "id": "phone-suffix",
+              "label": "5729",
+              "matched": true
+            },
+            {
+              "id": "room-number",
+              "label": "1208",
+              "matched": true
+            },
+            {
+              "id": "appointment-time",
+              "label": "Tuesday 9:30 AM",
+              "matched": false
+            }
+          ]
+        },
+        "utteranceCoverage": {
+          "matched": 0,
+          "total": 9,
+          "accuracy": 0,
+          "fields": [
+            {
+              "id": "u01-opening",
+              "label": "opening test sentence",
+              "matched": false
+            },
+            {
+              "id": "u02-fixed-position",
+              "label": "fixed position / playback volume instruction",
+              "matched": false
+            },
+            {
+              "id": "u03-meeting",
+              "label": "3 PM meeting sentence",
+              "matched": false
+            },
+            {
+              "id": "u04-items",
+              "label": "health card / phone / umbrella sentence",
+              "matched": false
+            },
+            {
+              "id": "u05-numbers",
+              "label": "phone suffix / room number sentence",
+              "matched": false
+            },
+            {
+              "id": "u06-appointment",
+              "label": "Tuesday 9:30 appointment sentence",
+              "matched": false
+            },
+            {
+              "id": "u07-breakfast",
+              "label": "breakfast sentence",
+              "matched": false
+            },
+            {
+              "id": "u08-living-room",
+              "label": "living-room light / window sentence",
+              "matched": false
+            },
+            {
+              "id": "u09-closing",
+              "label": "closing fixed Taiwan-Mandarin sentence",
+              "matched": false
+            }
+          ],
+          "missedRate": 1
+        },
+        "captionLatency": null
+      },
+      "phase": "first_stream"
+    },
+    {
+      "stream_wall_s": 45.6639,
+      "compute_s": 10.6551,
+      "compute_rtf": 0.2339,
+      "paced_wall_rtf": 1.00241,
+      "first_partial_latency_ms": 536.0,
+      "final_after_last_active_ms": 163.7,
+      "activity_window": {
+        "first_s": 0.0,
+        "last_end_s": 45.5,
+        "active_chunks": 369
+      },
+      "activity_threshold_dbfs": -45.0,
+      "audio_chunk_ms": 100,
+      "events": {
+        "count": 281,
+        "partial": 273,
+        "final": 8,
+        "partial_revisions": 170
+      },
+      "audio_processed_s": 45.554,
+      "score": {
+        "schema": "hearlens-benchmark-score-v1",
+        "sourceId": "zh-tw-regression-v2",
+        "buildId": null,
+        "receiverDevice": null,
+        "distance": null,
+        "sourceVolume": null,
+        "preset": null,
+        "captureMode": null,
+        "cer": {
+          "edits": 76,
+          "referenceCharacters": 188,
+          "value": 0.40425531914893614
+        },
+        "keyFields": {
+          "matched": 3,
+          "total": 6,
+          "accuracy": 0.5,
+          "fields": [
+            {
+              "id": "date",
+              "label": "October 5",
+              "matched": true
+            },
+            {
+              "id": "meeting-time",
+              "label": "3 PM",
+              "matched": false
+            },
+            {
+              "id": "health-card",
+              "label": "health card",
+              "matched": false
+            },
+            {
+              "id": "phone-suffix",
+              "label": "5729",
+              "matched": true
+            },
+            {
+              "id": "room-number",
+              "label": "1208",
+              "matched": true
+            },
+            {
+              "id": "appointment-time",
+              "label": "Tuesday 9:30 AM",
+              "matched": false
+            }
+          ]
+        },
+        "utteranceCoverage": {
+          "matched": 0,
+          "total": 9,
+          "accuracy": 0,
+          "fields": [
+            {
+              "id": "u01-opening",
+              "label": "opening test sentence",
+              "matched": false
+            },
+            {
+              "id": "u02-fixed-position",
+              "label": "fixed position / playback volume instruction",
+              "matched": false
+            },
+            {
+              "id": "u03-meeting",
+              "label": "3 PM meeting sentence",
+              "matched": false
+            },
+            {
+              "id": "u04-items",
+              "label": "health card / phone / umbrella sentence",
+              "matched": false
+            },
+            {
+              "id": "u05-numbers",
+              "label": "phone suffix / room number sentence",
+              "matched": false
+            },
+            {
+              "id": "u06-appointment",
+              "label": "Tuesday 9:30 appointment sentence",
+              "matched": false
+            },
+            {
+              "id": "u07-breakfast",
+              "label": "breakfast sentence",
+              "matched": false
+            },
+            {
+              "id": "u08-living-room",
+              "label": "living-room light / window sentence",
+              "matched": false
+            },
+            {
+              "id": "u09-closing",
+              "label": "closing fixed Taiwan-Mandarin sentence",
+              "matched": false
+            }
+          ],
+          "missedRate": 1
+        },
+        "captionLatency": null
+      },
+      "phase": "warm"
+    },
+    {
+      "stream_wall_s": 45.6614,
+      "compute_s": 10.4505,
+      "compute_rtf": 0.22941,
+      "paced_wall_rtf": 1.00236,
+      "first_partial_latency_ms": 535.2,
+      "final_after_last_active_ms": 161.4,
+      "activity_window": {
+        "first_s": 0.0,
+        "last_end_s": 45.5,
+        "active_chunks": 369
+      },
+      "activity_threshold_dbfs": -45.0,
+      "audio_chunk_ms": 100,
+      "events": {
+        "count": 281,
+        "partial": 273,
+        "final": 8,
+        "partial_revisions": 170
+      },
+      "audio_processed_s": 45.554,
+      "score": {
+        "schema": "hearlens-benchmark-score-v1",
+        "sourceId": "zh-tw-regression-v2",
+        "buildId": null,
+        "receiverDevice": null,
+        "distance": null,
+        "sourceVolume": null,
+        "preset": null,
+        "captureMode": null,
+        "cer": {
+          "edits": 76,
+          "referenceCharacters": 188,
+          "value": 0.40425531914893614
+        },
+        "keyFields": {
+          "matched": 3,
+          "total": 6,
+          "accuracy": 0.5,
+          "fields": [
+            {
+              "id": "date",
+              "label": "October 5",
+              "matched": true
+            },
+            {
+              "id": "meeting-time",
+              "label": "3 PM",
+              "matched": false
+            },
+            {
+              "id": "health-card",
+              "label": "health card",
+              "matched": false
+            },
+            {
+              "id": "phone-suffix",
+              "label": "5729",
+              "matched": true
+            },
+            {
+              "id": "room-number",
+              "label": "1208",
+              "matched": true
+            },
+            {
+              "id": "appointment-time",
+              "label": "Tuesday 9:30 AM",
+              "matched": false
+            }
+          ]
+        },
+        "utteranceCoverage": {
+          "matched": 0,
+          "total": 9,
+          "accuracy": 0,
+          "fields": [
+            {
+              "id": "u01-opening",
+              "label": "opening test sentence",
+              "matched": false
+            },
+            {
+              "id": "u02-fixed-position",
+              "label": "fixed position / playback volume instruction",
+              "matched": false
+            },
+            {
+              "id": "u03-meeting",
+              "label": "3 PM meeting sentence",
+              "matched": false
+            },
+            {
+              "id": "u04-items",
+              "label": "health card / phone / umbrella sentence",
+              "matched": false
+            },
+            {
+              "id": "u05-numbers",
+              "label": "phone suffix / room number sentence",
+              "matched": false
+            },
+            {
+              "id": "u06-appointment",
+              "label": "Tuesday 9:30 appointment sentence",
+              "matched": false
+            },
+            {
+              "id": "u07-breakfast",
+              "label": "breakfast sentence",
+              "matched": false
+            },
+            {
+              "id": "u08-living-room",
+              "label": "living-room light / window sentence",
+              "matched": false
+            },
+            {
+              "id": "u09-closing",
+              "label": "closing fixed Taiwan-Mandarin sentence",
+              "matched": false
+            }
+          ],
+          "missedRate": 1
+        },
+        "captionLatency": null
+      },
+      "phase": "warm"
+    },
+    {
+      "stream_wall_s": 45.5808,
+      "compute_s": 10.8112,
+      "compute_rtf": 0.23733,
+      "paced_wall_rtf": 1.00059,
+      "first_partial_latency_ms": 537.2,
+      "final_after_last_active_ms": 80.4,
+      "activity_window": {
+        "first_s": 0.0,
+        "last_end_s": 45.5,
+        "active_chunks": 369
+      },
+      "activity_threshold_dbfs": -45.0,
+      "audio_chunk_ms": 100,
+      "events": {
+        "count": 281,
+        "partial": 273,
+        "final": 8,
+        "partial_revisions": 170
+      },
+      "audio_processed_s": 45.554,
+      "score": {
+        "schema": "hearlens-benchmark-score-v1",
+        "sourceId": "zh-tw-regression-v2",
+        "buildId": null,
+        "receiverDevice": null,
+        "distance": null,
+        "sourceVolume": null,
+        "preset": null,
+        "captureMode": null,
+        "cer": {
+          "edits": 76,
+          "referenceCharacters": 188,
+          "value": 0.40425531914893614
+        },
+        "keyFields": {
+          "matched": 3,
+          "total": 6,
+          "accuracy": 0.5,
+          "fields": [
+            {
+              "id": "date",
+              "label": "October 5",
+              "matched": true
+            },
+            {
+              "id": "meeting-time",
+              "label": "3 PM",
+              "matched": false
+            },
+            {
+              "id": "health-card",
+              "label": "health card",
+              "matched": false
+            },
+            {
+              "id": "phone-suffix",
+              "label": "5729",
+              "matched": true
+            },
+            {
+              "id": "room-number",
+              "label": "1208",
+              "matched": true
+            },
+            {
+              "id": "appointment-time",
+              "label": "Tuesday 9:30 AM",
+              "matched": false
+            }
+          ]
+        },
+        "utteranceCoverage": {
+          "matched": 0,
+          "total": 9,
+          "accuracy": 0,
+          "fields": [
+            {
+              "id": "u01-opening",
+              "label": "opening test sentence",
+              "matched": false
+            },
+            {
+              "id": "u02-fixed-position",
+              "label": "fixed position / playback volume instruction",
+              "matched": false
+            },
+            {
+              "id": "u03-meeting",
+              "label": "3 PM meeting sentence",
+              "matched": false
+            },
+            {
+              "id": "u04-items",
+              "label": "health card / phone / umbrella sentence",
+              "matched": false
+            },
+            {
+              "id": "u05-numbers",
+              "label": "phone suffix / room number sentence",
+              "matched": false
+            },
+            {
+              "id": "u06-appointment",
+              "label": "Tuesday 9:30 appointment sentence",
+              "matched": false
+            },
+            {
+              "id": "u07-breakfast",
+              "label": "breakfast sentence",
+              "matched": false
+            },
+            {
+              "id": "u08-living-room",
+              "label": "living-room light / window sentence",
+              "matched": false
+            },
+            {
+              "id": "u09-closing",
+              "label": "closing fixed Taiwan-Mandarin sentence",
+              "matched": false
+            }
+          ],
+          "missedRate": 1
+        },
+        "captionLatency": null
+      },
+      "phase": "warm"
+    }
+  ],
+  "summary": {
+    "warm_compute_rtf_p95": 0.23699,
+    "paced_wall_rtf_p95": 1.0024,
+    "first_partial_latency_p95_s": 0.537,
+    "final_after_last_active_p95_s": 0.1634,
+    "warm_stream_count": 3
+  },
+  "gpu_telemetry": {
+    "sample_count": 900,
+    "sampling_error": null,
+    "gpu_utilization_avg_pct": 26.7,
+    "gpu_utilization_max_pct": 88,
+    "host_vram_start_used_mib": 1077,
+    "host_vram_peak_used_mib": 2341,
+    "host_vram_end_used_mib": 2142,
+    "vram_total_mib": 12288
+  },
+  "gpu_peak_delta_mib": 1264,
+  "quality_gates": {
+    "raw_cer_le_0_15": "FAIL",
+    "key_information_ge_0_95": "FAIL",
+    "warm_compute_rtf_lt_0_5": "PASS",
+    "first_partial_p95_le_1_5s": "PASS",
+    "final_after_last_active_p95_le_2_5s": "PASS",
+    "independent_held_out_corpus": "NOT TESTED"
+  },
+  "platform": "Windows 11",
+  "python": "3.12.16",
+  "runner_commit": "07ce5bc14540c0c4dc415d9bc608433ecbbfdc2c",
+  "runner_dirty": false,
+  "failure_code": null,
+  "transcript_text_persisted": false
+}
