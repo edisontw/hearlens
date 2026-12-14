@@ -283,6 +283,7 @@ def transcribe_once(base: str, wav_bytes: bytes, duration: float, args,
         if cache_hit is None and run_index > 0 and model_load_ms == 0.0:
             cache_hit = True
             cache_hit_source = "inferred_zero_worker_load_on_repeat"
+        model_load_or_health_ms = pipeline_timings.get("model_load_or_health_ms")
         run = {
             "phase": "first_request" if run_index == 0 else "repeat_request",
             "api_wall_s": round(api_wall_s, 3),
@@ -297,6 +298,7 @@ def transcribe_once(base: str, wav_bytes: bytes, duration: float, args,
             "model_cache_hit": cache_hit,
             "model_cache_hit_source": cache_hit_source,
             "model_load_ms": model_load_ms,
+            "model_load_or_health_ms": model_load_or_health_ms,
             "gpu_start_used_mib": (result.get("gpu_start") or {}).get("used_mb"),
             "edison_gpu_peak_used_mib": result.get("gpu_peak_used_mb"),
             "segment_count": len(result.get("segments") or response.get("segments") or []),
@@ -306,8 +308,8 @@ def transcribe_once(base: str, wav_bytes: bytes, duration: float, args,
             "gpu_samples": sampler.summary(),
             "task_cleanup": "PENDING",
         }
-        if run["actual_device"] != "cuda":
-            run["execution_error"] = "cuda_not_used"
+        if not device_matches(run["actual_device"], args.expected_device):
+            run["execution_error"] = "device_mismatch"
         elif args.expected_compute_type and run["compute_type"] != args.expected_compute_type:
             run["execution_error"] = "compute_type_mismatch"
         else:
@@ -369,6 +371,16 @@ def is_warm_run(run: dict) -> bool:
     )
 
 
+def device_matches(actual: object, expected: str) -> bool:
+    value = str(actual or "").strip().lower()
+    target = expected.strip().lower()
+    if target == "cuda":
+        return value == "cuda" or value.startswith("cuda:")
+    if target == "vulkan":
+        return value == "vulkan" or value.startswith("vulkan:")
+    return value == target
+
+
 def summarize(runs: list[dict], execution_status: str, smoke: dict | None,
               failure_code: str | None) -> dict:
     cer = [float(x["score"]["cer"]["value"]) for x in runs
@@ -377,6 +389,12 @@ def summarize(runs: list[dict], execution_status: str, smoke: dict | None,
             if x.get("score", {}).get("keyFields", {}).get("accuracy") is not None]
     warm = [x for x in runs if is_warm_run(x)]
     warm_rtf = [float(x["rtf"]) for x in warm if x.get("rtf") is not None]
+    repeat_worker_rtf = [
+        float(x["rtf"]) for x in runs
+        if x.get("phase") == "repeat_request" and x.get("rtf") is not None
+    ]
+    coverage = [float(x["score"]["utteranceCoverage"]["accuracy"]) for x in runs
+                if x.get("score", {}).get("utteranceCoverage", {}).get("accuracy") is not None]
     api_walls = [float(x["api_wall_s"]) for x in runs if x.get("api_wall_s") is not None]
     gates = {
         "taiwan_mandarin_cer_le_0_15": "NOT TESTED" if not cer else ("PASS" if statistics.mean(cer) <= 0.15 else "FAIL"),
@@ -399,11 +417,15 @@ def summarize(runs: list[dict], execution_status: str, smoke: dict | None,
             "runs": len(runs),
             "mean_cer": round(statistics.mean(cer), 4) if cer else None,
             "mean_key_information_accuracy": round(statistics.mean(keys), 4) if keys else None,
+            "mean_utterance_coverage_accuracy": round(statistics.mean(coverage), 4) if coverage else None,
             "warm_rtf_p95_n": len(warm_rtf),
             "warm_rtf_p95": round(percentile(warm_rtf, 0.95), 4) if warm_rtf else None,
+            "repeat_worker_rtf_p95_n": len(repeat_worker_rtf),
+            "repeat_worker_rtf_p95": round(percentile(repeat_worker_rtf, 0.95), 4) if repeat_worker_rtf else None,
             "api_wall_p95_n": len(api_walls),
             "api_wall_p95_s": round(percentile(api_walls, 0.95), 3) if api_walls else None,
             "model_load_ms_first_request": runs[0].get("model_load_ms") if runs else None,
+            "model_load_or_health_ms_first_request": runs[0].get("model_load_or_health_ms") if runs else None,
         },
         "streaming_first_caption_latency": "NOT TESTED",
         "streaming_final_caption_latency": "NOT TESTED",
@@ -452,6 +474,7 @@ def run(args) -> int:
     report["audio_duration_s"] = round(duration, 3)
     report["model_requested"] = args.model
     report["language_hint"] = args.language
+    report["expected_device"] = args.expected_device
     report["expected_compute_type"] = args.expected_compute_type
     report["requested_repeats"] = args.repeats
     report["runs_completed"] = len(runs)
@@ -504,6 +527,33 @@ class SelfTest(unittest.TestCase):
         self.assertEqual(sample["memory_used_mib"], 2048)
         self.assertIsNone(parse_gpu_sample("N/A, N/A, N/A, N/A"))
 
+    def test_expected_device_matches_cuda_and_vulkan_explicitly(self):
+        self.assertTrue(device_matches("CUDA:0", "cuda"))
+        self.assertTrue(device_matches("vulkan", "vulkan"))
+        self.assertFalse(device_matches("cpu", "cuda"))
+        self.assertFalse(device_matches("cuda", "vulkan"))
+
+    def test_repeat_worker_rtf_and_coverage_do_not_claim_model_warm(self):
+        score = {
+            "cer": {"value": 0.0426},
+            "keyFields": {"accuracy": 1.0},
+            "utteranceCoverage": {"accuracy": 7 / 9},
+        }
+        runs = [
+            {"phase": "first_request", "rtf": 0.1465,
+             "model_load_or_health_ms": 3895.1, "score": score},
+            {"phase": "repeat_request", "rtf": 0.0502,
+             "model_cache_hit": None, "model_load_ms": None,
+             "model_load_or_health_ms": 32.8, "score": score},
+        ]
+        report = summarize(runs, "PASS", None, None)
+        summary = report["summary"]
+        self.assertEqual(summary["warm_rtf_p95_n"], 0)
+        self.assertEqual(summary["repeat_worker_rtf_p95_n"], 1)
+        self.assertAlmostEqual(summary["repeat_worker_rtf_p95"], 0.0502)
+        self.assertEqual(summary["model_load_or_health_ms_first_request"], 3895.1)
+        self.assertAlmostEqual(summary["mean_utterance_coverage_accuracy"], 7 / 9, places=4)
+
     def test_scrub_score_drops_text(self):
         value = scrub_score({
             "finalTranscript": "private text",
@@ -529,13 +579,19 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8767")
     parser.add_argument("--model", default="whisper-large-v3-turbo")
     parser.add_argument("--language", default="zh")
+    parser.add_argument("--expected-device", choices=("cuda", "vulkan", "cpu"), default="cuda",
+                        help="backend that the service must report; default requires CUDA")
     parser.add_argument("--expected-compute-type", default="float16")
+    parser.add_argument("--no-compute-type-check", action="store_true",
+                        help="skip the CTranslate2 compute-type check for other engines")
     parser.add_argument("--repeats", type=int, default=3,
                         help="number of warm repeats after the first request")
     parser.add_argument("--timeout", type=float, default=900)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    if args.no_compute_type_check:
+        args.expected_compute_type = None
     if args.self_test:
         unittest.main(argv=[sys.argv[0]], verbosity=2)
         return 0

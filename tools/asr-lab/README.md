@@ -21,11 +21,13 @@ The origin of the single fixed Taiwan-Mandarin regression WAV is not documented 
 
 ## Edison API measurement
 
-`benchmark_edison_api.py` sends only the fixed fixture to a loopback Edison AI Service. It verifies the service binds to `127.0.0.1`, the RTX 3060 is visible, the requested model is ready, the Edison queue is idle, and the returned device and compute type match the requested values. It records worker load/inference timings, API wall time, RTF, VRAM and GPU utilization. Each task is deleted and re-read as `404` before the run can pass. The report stores scores and metadata, not transcript text. Keep the service data root and output reports outside the checkout; use existing model and runtime installations.
+`benchmark_edison_api.py` sends only the fixed fixture to a loopback Edison AI Service. It verifies the service binds to `127.0.0.1`, the RTX 3060 is visible, the requested model is ready, the Edison queue is idle, and the returned device matches `--expected-device` (CUDA by default; Vulkan and CPU are explicit alternatives). The default CTranslate2 compute type remains FP16; use `--no-compute-type-check` for other engines such as CrispASR. It records worker and API wall timings, service-worker RTF, VRAM and GPU utilization. The first model load-or-health timing remains a named composite when the engine does not expose load time separately. Repeat-worker RTF is reported separately from verified warm-model RTF; API full-file latency is not streaming caption latency. Each task is deleted and re-read as `404` before the run can pass. The report stores scores and metadata, not transcript text. Keep the service data root and output reports outside the checkout; use existing model and runtime installations.
 
 Example, after starting an isolated Edison service with its local data root:
 
     python tools/asr-lab/benchmark_edison_api.py --base-url http://127.0.0.1:8767 --model whisper-large-v3-turbo --language zh --expected-compute-type float16 --repeats 3 --out /path/to/local-results/edison-turbo-fp16.json
+
+For an already-installed Edison CrispASR model using Vulkan, set `--expected-device vulkan --no-compute-type-check`; record it as a Vulkan result, not a CUDA result.
 
 Run a separate service instance with the allowlisted `EDISON_ASR_COMPUTE_TYPE=int8_float16` setting for an INT8-FP16 A/B. Stop and restart the isolated service between compute types so the resident worker cannot reuse the previous model. Never send private recordings or a non-loopback URL through this runner. A service/API full-file response is still NOT a streaming caption-latency measurement.
 
