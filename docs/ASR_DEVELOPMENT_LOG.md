@@ -1,5 +1,5 @@
 # HearLens × Edison ASR autonomous development log
-Updated 2026-12-15 (Asia/Taipei). HearLens PR #172, #156, #173 and #174 are merged; latest main is e22e38e5c40d2a41abc9430f7e4e0841ad19c503. The isolated virtual-audio E2E candidate is based on that main at c7cb2b14b37ed364b85cd03d8c992b0718a2fab6. Edison source is clean at 2451680a0fab46e0f55a61dea07ae124d6e7e69c. MeetFlow PR #51 is merged at 1707994d6b25d5bac8d7741df087cf5769b34cbb; the reviewed receipt-lifecycle runner result is already present in main, so no duplicate patch is needed. PR #150 remains a draft pending real Taigi checkpoint validation. No production service or assistive audio path was changed.
+Updated 2026-12-15 (Asia/Taipei). HearLens PRs #172, #156, #173, #174 and #175 are merged; main is 34ccc7124d20f3d07a0772fdf0d2e24f4732b512. The sanitized Round 5 virtual-audio E2E report is included in main. Edison is clean at e7a16a1365c91ba1e902097b32f0023e2bc9ce65 on local branch codex/edison-local-asr-tts; Edison has no remote. MeetFlow PR #51 is merged at 1707994d6b25d5bac8d7741df087cf5769b34cbb, and its reviewed receipt-lifecycle runner result is already present in main. PR #150 remains a draft pending real Taigi checkpoint validation. No production service or assistive audio path was changed.
 
 Status labels mean:
 
@@ -98,6 +98,19 @@ GPU host sampling started at 1,023 MiB used, peaked at 4,660 MiB, and sampled ut
 
 The fixed fixture is the same undocumented-origin regression WAV as the Round 1–4 comparison. This run does not establish independent-speaker accuracy or held-out performance. **NOT TESTED:** multi-user load, reconnect, 60-minute operation, true speech-onset/final latency, OpenCC display-normalized CER, MeetFlow browser/canonical transcript/minutes behavior, and physical acoustics. HearLens npm suite was 383/383 PASS before this run; Node syntax check and diff check passed. The browser E2E itself passed end to end.
 
+
+## Round 6 — ASR admission probe optimization (2026-12-15)
+
+Edison commit e7a16a1365c91ba1e902097b32f0023e2bc9ce65 parallelizes independent Strata and ComfyUI read-only probes in the ASR GPU admission path. Existing blocker rules, idle-loaded allowlist, llama listener check, GPU thresholds and lease behavior remain in place. The commit and test evidence were fast-forwarded into the clean local Edison development branch; Edison has no remote, so this commit is local-only.
+
+**PASS:** focused resource-gate tests 2/2, full Edison suite 153/153, and git diff --check.
+
+**PASS, helper microbenchmark only:** with the same isolated Edison data root and unavailable optional loopback services, five serial baseline probes measured 527.0, 529.3, 505.5, 515.3 and 505.2 ms (median 515.3 ms). Five patched probes measured 258.7, 262.9, 251.2, 251.0 and 251.1 ms (median 251.2 ms, 51.3% lower). Both runs returned zero blockers. This is a function-level measurement, not an end-to-end ASR speedup.
+
+**BLOCKED:** a same-commit GPU replay was deferred because NVIDIA listed compute PIDs but this session could not identify their process names. The read-only sample showed 0% utilization and 1,017 MiB used. No process was stopped.
+
+**NOT TESTED:** patched-commit ASR inference, browser/API E2E, speech-onset-to-first-caption and utterance-end-to-final-caption latency, multi-user/reconnect, and a 60-minute run. Round 5 remains the valid real GPU/browser E2E for the Edison base commit 2451680; it does not validate e7a16a1.
+
 ## Model inventory and next work
 
 - **PASS inventory:** the Turbo model is present and executable. The installed Qwen3-ASR Q8 weight hash and Apache-2.0 model card are verified, and its Edison Vulkan route has one fixed-fixture run set. The Breeze-ASR-26 weight and model card are verified, but its runnable Edison path and Taigi accuracy remain **NOT TESTED**.
@@ -107,6 +120,6 @@ The fixed fixture is the same undocumented-origin regression WAV as the Round 1�
 - **NOT TESTED:** the fixed WAV's origin is undocumented. No public speech corpus has yet been selected and license-checked; no synthetic-speech result will be presented as human performance.
 - MeetFlow PR #51 is merged. Separate synthetic loopback API/database acceptance passed: initial import 201, revision readback 200, wrong-meeting import 409, and identical-source retry 200 reusing the original revision. SQLite retained one durable import and zero canonical segments; callback order and offsets 0/2750 ms were preserved, while unavailable end times, speakers and source revision stayed absent/null. The browser UI, real audio/ASR, canonical transcript and minutes remain NOT TESTED. The initial cleanup receipt remains FAIL; a later separate observation confirmed the port was bindable, no TCP entry or test process remained, and no temporary directory remained.
 
-Next, publish this virtual-audio E2E candidate for CI review and merge it after checks pass. Then measure speech-onset partial and utterance-end final caption latency against the fixed goals, exercise disconnect/reconnect, multiple clients and a 60-minute soak, and build a licensed held-out set for Taiwanese Mandarin and targeted language cases without downloading duplicate weights. Measure HearLens OpenCC display-normalized CER separately. Keep translation and audio enhancement out of the acceptance path until streaming ASR is stable.
+Next, perform a read-only GPU ownership check and, when the compute process can be identified, rerun the fixed virtual-audio browser E2E against Edison commit e7a16a1. Capture GPU device and per-stage timings, then measure speech-onset partial and utterance-end final caption latency, disconnect/reconnect, multiple clients and a 60-minute soak. Build a licensed held-out Taiwan-Mandarin set, and measure HearLens OpenCC display-normalized CER separately. Keep translation and audio enhancement outside the acceptance path until streaming ASR is stable.
 
 **Edison intervention needed now:** none. A human acoustic acceptance will still be needed before making claims about microphone capture, real speakers, room noise or assistive hearing outcomes.
