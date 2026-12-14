@@ -7,14 +7,14 @@ export class CaptionSessionInterrupted extends Error {
   }
 }
 
-export function assertCaptionSessionCurrent(expected, current, hidden) {
+export function assertCaptionSessionCurrent(expected, current, hidden, allowBackground = false) {
   if (!Number.isInteger(expected) || expected <= 0 ||
-      expected !== current || hidden === true) {
+      expected !== current || (hidden === true && allowBackground !== true)) {
     throw new CaptionSessionInterrupted();
   }
 }
 
-export function shouldInterruptForPageEvent(eventType, visibilityState) {
+export function shouldInterruptForPageEvent(eventType, visibilityState, allowBackground = false) {
   return eventType === "pagehide" ||
-    (eventType === "visibilitychange" && visibilityState === "hidden");
+    (eventType === "visibilitychange" && visibilityState === "hidden" && allowBackground !== true);
 }

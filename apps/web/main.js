@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261119-stop-drain1";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261119-stop-drain1";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261119-stop-drain1";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261119-stop-drain1";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261119-stop-drain1";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261119-stop-drain1";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261119-stop-drain1";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261129-edison-input-vad1";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261129-edison-input-vad1";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261129-edison-input-vad1";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261129-edison-input-vad1";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261129-edison-input-vad1";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261129-edison-input-vad1";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261129-edison-input-vad1";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261013-mobile-lifecycle1";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "./stt/provider.js?v=20261119-stop-drain1";
+} from "./caption-lifecycle.mjs?v=20261129-edison-input-vad1";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261129-edison-input-vad1";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261008-stop-flush1";
+} from "./zh-display.js?v=20261129-edison-input-vad1";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -21,35 +21,38 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261119-stop-drain1";
+} from "./transcript-window.mjs?v=20261129-edison-input-vad1";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261008-stop-flush1";
+} from "./caption-size.mjs?v=20261129-edison-input-vad1";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261008-stop-flush1";
+} from "./caption-latency.mjs?v=20261129-edison-input-vad1";
 import {
-  requestedAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261008-stop-flush1";
+  captureAudioConstraints,
+} from "./stt/providers/capture-profile.mjs?v=20261129-edison-input-vad1";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261129-edison-input-vad1";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261119-stop-drain1";
+} from "./stt/providers/quick-presets.mjs?v=20261129-edison-input-vad1";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261008-stop-flush1";
+} from "./stt/providers/tuning-profile.mjs?v=20261129-edison-input-vad1";
 
-const BUILD_ID = "20261119-stop-drain1";
+const BUILD_ID = "20261129-edison-input-vad1";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
@@ -68,6 +71,7 @@ function readRuntimeSttConfig() {
         : rawProvider === "browser"
           ? "browser-speech"
           : rawProvider;
+  const requestedEdisonLanguage = (params.get("edisonLanguage") || "zh").trim().toLowerCase();
 
   const tuningProfile = resolveAdvancedTuning(params);
   const fixedGainRequested = params.has("gain");
@@ -89,6 +93,10 @@ function readRuntimeSttConfig() {
     provider: resolveSttProviderId(provider, tokenUrl),
     tokenUrl,
     websocketUrl: (params.get("ws") || "").trim(),
+    edisonUrl: (params.get("edison") || "http://127.0.0.1:8765").trim(),
+    edisonModel: (params.get("edisonModel") || "breeze-asr-26-q5").trim(),
+    edisonLanguageMode: ["auto", "zh", "en"].includes(requestedEdisonLanguage)
+      ? requestedEdisonLanguage : "zh",
     inputGain,
     inputMode: fixedGainRequested ? "fixed" : "adaptive",
     preset: quickPreset.preset,
@@ -104,6 +112,23 @@ const runtimeSttConfig = readRuntimeSttConfig();
 const els = {
   start: document.querySelector("#start"),
   sttPrivacyNotice: document.querySelector("#stt-privacy-notice"),
+  sttProvider: document.querySelector("#stt-provider"),
+  edisonModel: document.querySelector("#edison-model"),
+  edisonLanguage: document.querySelector("#edison-language"),
+  edisonModelControls: document.querySelector("#edison-model-controls"),
+  edisonInputControls: document.querySelector("#edison-input-controls"),
+  audioInputDevice: document.querySelector("#audio-input-device"),
+  refreshAudioInputs: document.querySelector("#refresh-audio-inputs"),
+  recordAudioDiagnostic: document.querySelector("#record-audio-diagnostic"),
+  audioDiagnosticStatus: document.querySelector("#audio-diagnostic-status"),
+  audioDiagnosticPlayback: document.querySelector("#audio-diagnostic-playback"),
+  compareDiagnosticModels: document.querySelector("#compare-diagnostic-models"),
+  modelComparisonOutput: document.querySelector("#model-comparison-output"),
+  inputLevelMeter: document.querySelector("#input-level-meter"),
+  inputLevelStatus: document.querySelector("#input-level-status"),
+  inputLowLevelWarning: document.querySelector("#input-low-level-warning"),
+  backgroundListening: document.querySelector("#background-listening"),
+  edisonBetaNote: document.querySelector("#edison-beta-note"),
   stop: document.querySelector("#stop"),
   recall: document.querySelector("#recall"),
   recallRecent: document.querySelector("#recall-recent"),
@@ -166,6 +191,281 @@ if (els.sttPrivacyNotice) {
   els.sttPrivacyNotice.textContent = captionSttPrivacyNotice(runtimeSttConfig.provider);
 }
 
+function syncRecognitionProviderControls() {
+  if (els.sttProvider) els.sttProvider.value = runtimeSttConfig.provider;
+  if (els.edisonModel) els.edisonModel.value = runtimeSttConfig.edisonModel;
+  if (els.edisonLanguage) els.edisonLanguage.value = runtimeSttConfig.edisonLanguageMode;
+  const local = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL;
+  if (els.edisonModelControls) els.edisonModelControls.hidden = !local;
+  if (els.edisonInputControls) els.edisonInputControls.hidden = !local;
+  if (els.edisonBetaNote) els.edisonBetaNote.hidden = !local;
+  if (els.sttPrivacyNotice) els.sttPrivacyNotice.textContent = captionSttPrivacyNotice(runtimeSttConfig.provider);
+}
+
+function applyRecognitionProviderSettings() {
+  if (!confirmSettingsReload()) {
+    syncRecognitionProviderControls();
+    return;
+  }
+  const url = new URL(window.location.href);
+  const selectedProvider = els.sttProvider?.value || STT_PROVIDER_IDS.GEMINI;
+  const local = selectedProvider === STT_PROVIDER_IDS.EDISON_LOCAL;
+  url.searchParams.set("stt", selectedProvider === STT_PROVIDER_IDS.GEMINI ? "gemini" : selectedProvider);
+  if (local) {
+    url.searchParams.set("edisonModel", els.edisonModel?.value || "breeze-asr-26-q5");
+    url.searchParams.set("edisonLanguage", els.edisonLanguage?.value || "auto");
+  } else {
+    url.searchParams.delete("edisonModel");
+    url.searchParams.delete("edisonLanguage");
+    url.searchParams.delete("edison");
+  }
+  url.searchParams.delete("_build");
+  window.location.assign(url);
+}
+
+syncRecognitionProviderControls();
+els.sttProvider?.addEventListener("change", applyRecognitionProviderSettings);
+els.edisonModel?.addEventListener("change", applyRecognitionProviderSettings);
+els.edisonLanguage?.addEventListener("change", applyRecognitionProviderSettings);
+
+async function refreshAudioInputs() {
+  if (!els.audioInputDevice) return;
+  try {
+    const devices = await enumerateAudioInputs(navigator.mediaDevices);
+    const previous = selectedAudioInputDeviceId;
+    els.audioInputDevice.replaceChildren(new Option("系統預設麥克風", ""));
+    for (const device of devices) els.audioInputDevice.add(new Option(device.label, device.deviceId));
+    selectedAudioInputDeviceId = devices.some(device => device.deviceId === previous) ? previous : "";
+    els.audioInputDevice.value = selectedAudioInputDeviceId;
+    if (els.audioDiagnosticStatus && !diagnosticRecorderActive) {
+      els.audioDiagnosticStatus.textContent = devices.length
+        ? `已列出 ${devices.length} 個輸入裝置；尚未啟動麥克風。`
+        : "尚未列出音訊輸入裝置；尚未啟動麥克風。";
+    }
+  } catch {
+    if (els.audioDiagnosticStatus) els.audioDiagnosticStatus.textContent =
+      "無法列舉音訊輸入裝置；尚未啟動麥克風。";
+  }
+}
+
+function setAudioInputControlsDisabled(disabled) {
+  for (const control of [els.audioInputDevice, els.refreshAudioInputs, els.recordAudioDiagnostic]) {
+    if (control) control.disabled = disabled;
+  }
+}
+
+function collectInputChannels(inputBuffer) {
+  return Array.from({ length: Math.max(1, inputBuffer.numberOfChannels || 1) },
+    (_, channel) => inputBuffer.getChannelData(channel));
+}
+
+function joinAudioChunks(chunks) {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const samples = new Float32Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    samples.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return samples;
+}
+
+async function stopAudioDiagnosticResources() {
+  const processor = diagnosticRecorderProcessor;
+  diagnosticRecorderProcessor = null;
+  if (processor) {
+    processor.onaudioprocess = null;
+    try { processor.disconnect(); } catch { /* Already disconnected. */ }
+  }
+  for (const node of [diagnosticRecorderSource, diagnosticRecorderGain]) {
+    if (node) {
+      try { node.disconnect(); } catch { /* Already disconnected. */ }
+    }
+  }
+  diagnosticRecorderSource = null;
+  diagnosticRecorderGain = null;
+  const priorStream = diagnosticRecorderStream;
+  diagnosticRecorderStream = null;
+  for (const track of priorStream?.getTracks?.() ?? []) {
+    try { track.stop(); } catch { /* Continue releasing remaining tracks. */ }
+  }
+  const priorContext = diagnosticRecorderContext;
+  diagnosticRecorderContext = null;
+  if (priorContext && priorContext.state !== "closed") {
+    try { await priorContext.close(); } catch { /* Tracks have already been stopped. */ }
+  }
+}
+
+function renderInputLevel(audio) {
+  if (!audio || !els.inputLevelMeter) return;
+  els.inputLevelMeter.value = Math.max(0, Math.min(90, 90 + audio.normalizedRmsDbfs));
+  els.inputLevelStatus.textContent =
+    `原始 ${Number.isFinite(audio.uncenteredRmsDbfs) ? audio.uncenteredRmsDbfs.toFixed(1) : audio.rawRmsDbfs.toFixed(1)} dBFS · ` +
+    `去 DC ${audio.rawRmsDbfs.toFixed(1)} dBFS · 正規化 ${audio.normalizedRmsDbfs.toFixed(1)} dBFS · ` +
+    `noise ${audio.noiseFloorDbfs.toFixed(1)} · 門檻 ${audio.thresholdDbfs.toFixed(1)} · ` +
+    (audio.speechActive ? "VAD：語音" : "VAD：靜音") + ` · gain ${audio.adaptiveGain.toFixed(2)}x`;
+  if (!audio.speechActive && audio.rawRmsDbfs < -72) {
+    lowLevelSince ??= Date.now();
+    if (Date.now() - lowLevelSince >= 2_000 && els.inputLowLevelWarning) {
+      els.inputLowLevelWarning.textContent =
+        "持續低音量且未觸發 VAD；請確認所選麥克風、音量與距離。不要用提高增益掩蓋靜音。";
+    }
+  } else {
+    lowLevelSince = null;
+    if (els.inputLowLevelWarning) els.inputLowLevelWarning.textContent = "";
+  }
+}
+
+async function recordAudioDiagnostic() {
+  if (diagnosticRecorderActive || activeSessionId || captionStartupPending) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    els.audioDiagnosticStatus.textContent = "此頁面無法安全地啟動本機錄音診斷。";
+    return;
+  }
+  if (!window.confirm("將使用目前選取的麥克風錄製 10 秒，僅在此分頁產生播放預覽，不會上傳或送往 ASR。現在開始？")) return;
+
+  diagnosticRecorderActive = true;
+  diagnosticRecorderInterrupted = false;
+  setAudioInputControlsDisabled(true);
+  diagnosticRecordingBlob = null;
+  els.compareDiagnosticModels.disabled = true;
+  els.modelComparisonOutput.hidden = true;
+  els.modelComparisonOutput.textContent = "";
+  if (diagnosticPlaybackUrl) URL.revokeObjectURL(diagnosticPlaybackUrl);
+  diagnosticPlaybackUrl = "";
+  els.audioDiagnosticPlayback.removeAttribute("src");
+  els.audioDiagnosticPlayback.hidden = true;
+  els.recordAudioDiagnostic.textContent = "錄音中…";
+  els.audioDiagnosticStatus.textContent = "錄音診斷已開始；音訊只保留在此分頁記憶體。";
+  let chunks = [];
+  let latest = null;
+  let speechFrames = 0;
+  try {
+    diagnosticRecorderStream = await navigator.mediaDevices.getUserMedia({
+      audio: captureAudioConstraints(runtimeSttConfig.captureMode, selectedAudioInputDeviceId),
+      video: false,
+    });
+    const [track] = diagnosticRecorderStream.getAudioTracks();
+    if (!track) throw new Error("沒有取得可用的麥克風音軌。");
+    const settings = track.getSettings?.() ?? {};
+    actualInputDeviceMatched = !selectedAudioInputDeviceId || settings.deviceId === selectedAudioInputDeviceId;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) throw new Error("此瀏覽器不支援 Web Audio 錄音診斷。");
+    diagnosticRecorderContext = new AudioContextClass({ latencyHint: "interactive" });
+    if (diagnosticRecorderContext.state === "suspended") await diagnosticRecorderContext.resume();
+    diagnosticRecorderSource = diagnosticRecorderContext.createMediaStreamSource(diagnosticRecorderStream);
+    diagnosticRecorderProcessor = diagnosticRecorderContext.createScriptProcessor(4096, 2, 1);
+    diagnosticRecorderGain = diagnosticRecorderContext.createGain();
+    diagnosticRecorderGain.gain.value = 0;
+    const pipeline = createEdisonAudioPipeline({
+      inputMode: runtimeSttConfig.inputMode,
+      inputGain: runtimeSttConfig.inputGain,
+      normalizationConfig: runtimeSttConfig.normalizationConfig,
+    });
+    diagnosticRecorderProcessor.onaudioprocess = event => {
+      const audio = pipeline.process(collectInputChannels(event.inputBuffer),
+        diagnosticRecorderContext.sampleRate, resamplePcm);
+      if (audio.samples.length) chunks.push(audio.samples);
+      if (audio.speechActive) speechFrames += 1;
+      latest = audio;
+      renderInputLevel(audio);
+    };
+    diagnosticRecorderSource.connect(diagnosticRecorderProcessor);
+    diagnosticRecorderProcessor.connect(diagnosticRecorderGain);
+    diagnosticRecorderGain.connect(diagnosticRecorderContext.destination);
+    await new Promise(resolve => {
+      const timer = window.setTimeout(() => {
+        diagnosticRecorderStop = null;
+        resolve();
+      }, 10_000);
+      diagnosticRecorderStop = () => {
+        window.clearTimeout(timer);
+        diagnosticRecorderStop = null;
+        resolve();
+      };
+    });
+    await stopAudioDiagnosticResources();
+    const samples = joinAudioChunks(chunks);
+    if (!samples.length) throw new Error("未收到音訊樣本；請檢查麥克風及瀏覽器權限。");
+    if (diagnosticPlaybackUrl) URL.revokeObjectURL(diagnosticPlaybackUrl);
+    diagnosticRecordingBlob = encodeFloatWav(samples);
+    diagnosticPlaybackUrl = URL.createObjectURL(diagnosticRecordingBlob);
+    els.audioDiagnosticPlayback.src = diagnosticPlaybackUrl;
+    els.audioDiagnosticPlayback.hidden = false;
+    els.compareDiagnosticModels.disabled = false;
+    els.audioDiagnosticStatus.textContent =
+      `${diagnosticRecorderInterrupted ? "分頁切到背景，已提前停止" : "完成"} ${(samples.length / 16_000).toFixed(1)} 秒本機錄音，可直接播放。` +
+      `${actualInputDeviceMatched ? "符合所選裝置" : "實際裝置與所選裝置不符"}；` +
+      `VAD 語音區塊 ${speechFrames}；` +
+      (latest ? `原始 ${latest.uncenteredRmsDbfs.toFixed(1)}／去 DC ${latest.rawRmsDbfs.toFixed(1)}／正規化 ${latest.normalizedRmsDbfs.toFixed(1)} dBFS／` +
+        `noise floor ${latest.noiseFloorDbfs.toFixed(1)} dBFS。` : "");
+  } catch (error) {
+    await stopAudioDiagnosticResources();
+    els.audioDiagnosticStatus.textContent = error instanceof Error
+      ? error.message : "本機錄音診斷失敗。";
+  } finally {
+    chunks = [];
+    diagnosticRecorderActive = false;
+    els.recordAudioDiagnostic.textContent = "手動錄製 10 秒診斷音訊";
+    setAudioInputControlsDisabled(Boolean(activeSessionId || captionStartupPending));
+  }
+}
+
+async function compareDiagnosticModels() {
+  if (!diagnosticRecordingBlob || activeSessionId || diagnosticRecorderActive) return;
+  let endpoint;
+  try {
+    endpoint = validateEdisonLocalEndpoint(runtimeSttConfig.edisonUrl, window.location.href);
+  } catch (error) {
+    els.audioDiagnosticStatus.textContent = error instanceof Error
+      ? error.message : "比較只允許送到 Edison 本機服務。";
+    return;
+  }
+  if (!window.confirm("將同一段 10 秒診斷音訊依序送至 127.0.0.1 的 Edison Breeze 與 Whisper，結果只顯示在此分頁，不上傳雲端。現在比較？")) return;
+  els.compareDiagnosticModels.disabled = true;
+  els.modelComparisonOutput.hidden = false;
+  els.modelComparisonOutput.textContent = "Edison 本機模型比較中…\n";
+  const results = [];
+  try {
+    for (const model of ["breeze-asr-26-q5", "whisper-large-v3-turbo"]) {
+      const startedAt = performance.now();
+      const result = await submitEdisonAudio({ endpoint, model,
+        wav: diagnosticRecordingBlob, language: runtimeSttConfig.edisonLanguageMode });
+      results.push(`${model} (${((performance.now() - startedAt) / 1000).toFixed(2)} s)\n${result.text || "（未偵測到語音）"}`);
+      els.modelComparisonOutput.textContent = results.join("\n\n");
+    }
+    els.audioDiagnosticStatus.textContent =
+      "模型比較完成；兩次請求都使用同一個本機錄音與 Edison loopback API。逐字稿只留在此分頁。";
+  } catch (error) {
+    els.modelComparisonOutput.textContent = results.join("\n\n") +
+      `\n\n比較中止：${error instanceof Error ? error.message : "Edison 本機 ASR 失敗"}`;
+    els.audioDiagnosticStatus.textContent = "模型比較中止；沒有雲端 fallback。";
+  } finally {
+    els.compareDiagnosticModels.disabled = false;
+  }
+}
+
+els.refreshAudioInputs?.addEventListener("click", () => { void refreshAudioInputs(); });
+els.audioInputDevice?.addEventListener("change", () => {
+  selectedAudioInputDeviceId = els.audioInputDevice.value;
+  if (els.audioDiagnosticStatus) els.audioDiagnosticStatus.textContent =
+    "裝置選擇已更新；Edison 診斷與 ASR 會使用同一裝置 ID。";
+});
+els.recordAudioDiagnostic?.addEventListener("click", () => { void recordAudioDiagnostic(); });
+els.compareDiagnosticModels?.addEventListener("click", () => { void compareDiagnosticModels(); });
+function interruptShortDiagnosticOnLeave() {
+  if (!diagnosticRecorderActive || !diagnosticRecorderStop) return;
+  diagnosticRecorderInterrupted = true;
+  diagnosticRecorderStop();
+  void stopAudioDiagnosticResources();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") interruptShortDiagnosticOnLeave();
+});
+window.addEventListener("pagehide", interruptShortDiagnosticOnLeave);
+void refreshAudioInputs();
+navigator.mediaDevices?.addEventListener?.("devicechange", () => { void refreshAudioInputs(); });
+
 // Presentation only: no microphone, STT, audio or persistence privileges.
 createCaptionFocusMode({
   body: document.body,
@@ -193,6 +493,19 @@ const captionNoTextMonitor = createCaptionNoTextMonitor();
 let captionStopRequested = false;
 let captionStartupPending = false;
 let diagnosticCleanupFailed = false; // Sticky until reload if any diagnostic release rejects.
+let selectedAudioInputDeviceId = "";
+let diagnosticPlaybackUrl = "";
+let diagnosticRecordingBlob = null;
+let diagnosticRecorderActive = false;
+let diagnosticRecorderStream = null;
+let diagnosticRecorderContext = null;
+let diagnosticRecorderProcessor = null;
+let diagnosticRecorderSource = null;
+let diagnosticRecorderGain = null;
+let diagnosticRecorderStop = null;
+let diagnosticRecorderInterrupted = false;
+let lowLevelSince = null;
+let actualInputDeviceMatched = null;
 let captionRefreshTimer = null;
 let lastInterimAt = null;
 const transcript = []; // Existing recent-history / recall, independent of clear-screen action.
@@ -1005,7 +1318,12 @@ async function copyTestReport() {
 function renderDiagnostics(track) {
   const settings = track.getSettings?.() ?? {};
   const supported = navigator.mediaDevices.getSupportedConstraints?.() ?? {};
-  const requested = requestedAudioConstraints(runtimeSttConfig.captureMode);
+  const requested = captureAudioConstraints(runtimeSttConfig.captureMode,
+    runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL ? selectedAudioInputDeviceId : "");
+  const safeRequested = { ...requested, deviceId: Boolean(selectedAudioInputDeviceId) };
+  const safeSettings = { ...settings };
+  delete safeSettings.deviceId;
+  delete safeSettings.groupId;
 
   els.diagMic.textContent = track.label || "已取得麥克風";
   els.diagRate.textContent = audioContext
@@ -1025,7 +1343,7 @@ function renderDiagnostics(track) {
 
   els.diagSettings.textContent = JSON.stringify(
     {
-      requested,
+      requested: safeRequested,
       supported: {
         echoCancellation: Boolean(supported.echoCancellation),
         noiseSuppression: Boolean(supported.noiseSuppression),
@@ -1033,9 +1351,10 @@ function renderDiagnostics(track) {
         channelCount: Boolean(supported.channelCount),
         sampleRate: Boolean(supported.sampleRate),
       },
-      actual: settings,
+      actual: safeSettings,
+      selectedDeviceMatched: actualInputDeviceMatched,
       note:
-        "The diagnostics capture is released before the selected STT provider starts its own recognition/capture path.",
+        "The diagnostic permission check is released before the selected provider starts capture; Edison uses the same selected deviceId. Device IDs are omitted from this report.",
     },
     null,
     2,
@@ -1133,6 +1452,7 @@ async function failClosedCaptionSession(expectedSessionId, message, code) {
   if (els.quickPreset) els.quickPreset.disabled = false;
   if (els.resetPreset) els.resetPreset.disabled = false;
   setAdvancedTuningDisabled(false);
+  setAudioInputControlsDisabled(false);
   if (!cleanupOk) setStatus("字幕清理未完成，請重新載入頁面", "error");
   appendSttLog("S" + expectedSessionId +
     (cleanupOk ? " fatal-cleanup-complete" : " fatal-cleanup-failed"));
@@ -1140,7 +1460,8 @@ async function failClosedCaptionSession(expectedSessionId, message, code) {
 }
 
 function requireActiveCaptionSession(sessionId) {
-  assertCaptionSessionCurrent(sessionId, activeSessionId, document.hidden);
+  assertCaptionSessionCurrent(sessionId, activeSessionId, document.hidden,
+    els.backgroundListening?.checked === true);
 }
 
 async function startSession() {
@@ -1157,9 +1478,14 @@ async function startSession() {
   }
 
   // Reject unknown provider query parameters before requesting microphone access.
-  if (![STT_PROVIDER_IDS.BROWSER, STT_PROVIDER_IDS.GEMINI, STT_PROVIDER_IDS.GOOGLE]
+  if (![STT_PROVIDER_IDS.BROWSER, STT_PROVIDER_IDS.GEMINI, STT_PROVIDER_IDS.GOOGLE, STT_PROVIDER_IDS.EDISON_LOCAL]
       .includes(runtimeSttConfig.provider)) {
     throw new Error("不支援的語音辨識選項；請使用預設 Gemini 字幕。");
+  }
+  if (runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL) {
+    validateEdisonLocalSelection({ endpoint: runtimeSttConfig.edisonUrl,
+      model: runtimeSttConfig.edisonModel, languageMode: runtimeSttConfig.edisonLanguageMode,
+      pageUrl: window.location.href });
   }
 
   // Unsupported optional browser STT must not request microphone permission
@@ -1194,11 +1520,16 @@ async function startSession() {
   if (els.quickPreset) els.quickPreset.disabled = true;
   if (els.resetPreset) els.resetPreset.disabled = true;
   setAdvancedTuningDisabled(true);
+  setAudioInputControlsDisabled(true);
+  lowLevelSince = null;
+  if (els.inputLowLevelWarning) els.inputLowLevelWarning.textContent = "";
 
   // getUserMedia here is used only for permission/device diagnostics.
   // The selected STT provider owns its actual recognition capture.
+  const selectedDeviceId = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL
+    ? selectedAudioInputDeviceId : "";
   const diagnosticStream = await navigator.mediaDevices.getUserMedia({
-    audio: requestedAudioConstraints(runtimeSttConfig.captureMode),
+    audio: captureAudioConstraints(runtimeSttConfig.captureMode, selectedDeviceId),
     video: false,
   });
   try {
@@ -1214,6 +1545,10 @@ async function startSession() {
   if (!track) {
     throw new Error("沒有取得可用的麥克風。");
   }
+  actualInputDeviceMatched = !selectedDeviceId ||
+    track.getSettings?.().deviceId === selectedDeviceId;
+  if (!actualInputDeviceMatched) throw new Error("實際麥克風與所選裝置不符，已停止收音。請重新選擇裝置。");
+  await refreshAudioInputs();
 
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (AudioContextClass) {
@@ -1263,7 +1598,7 @@ async function startSession() {
     }
     renderCaption();
   };
-  const handleCaptionFinal = ({ text, timestamp }) => {
+  const handleCaptionFinal = ({ text, timestamp, latencyTimestamp }) => {
     if (sessionId !== activeSessionId) return;
     if (text?.trim()) {
       captionNoTextMonitor.onRecognizedText(text);
@@ -1274,7 +1609,7 @@ async function startSession() {
       return;
     }
     if (text?.trim()) {
-      markFirstFinal(activeCaptionLatency, timestamp);
+      markFirstFinal(activeCaptionLatency, latencyTimestamp ?? timestamp);
       renderCaptionLatencyTelemetry();
     }
     const displayText = toTaiwanTraditional(text);
@@ -1289,6 +1624,10 @@ async function startSession() {
     provider: runtimeSttConfig.provider,
     tokenUrl: runtimeSttConfig.tokenUrl,
     websocketUrl: runtimeSttConfig.websocketUrl,
+    edisonUrl: runtimeSttConfig.edisonUrl,
+    edisonModel: runtimeSttConfig.edisonModel,
+    edisonLanguageMode: runtimeSttConfig.edisonLanguageMode,
+    inputDeviceId: selectedDeviceId,
     inputGain: runtimeSttConfig.inputGain,
     inputMode: runtimeSttConfig.inputMode,
     captureMode: runtimeSttConfig.captureMode,
@@ -1299,6 +1638,11 @@ async function startSession() {
     onStatus: ({ label, state }) => {
       if (sessionId !== activeSessionId) return;
       els.diagStt.textContent = label;
+      if (runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL) {
+        const visibleState = ["loading", "processing", "listening", "error"].includes(state)
+          ? state : "idle";
+        setStatus(label || "Edison 本機字幕", visibleState);
+      }
       appendSttLog("S" + sessionId + " status " + state);
     },
     onError: ({ message, code, fatal }) => {
@@ -1319,7 +1663,21 @@ async function startSession() {
         captionNoTextMonitor.onAudioSent(timestamp ?? Date.now());
         renderCaptionLatencyTelemetry();
       }
-      if (event === "audio-level") captionNoTextMonitor.onAudioLevel(detail);
+      if (event === "audio-level") {
+        captionNoTextMonitor.onAudioLevel(detail);
+        const rawRms = Number(/raw-rms=(-?[\d.]+)dBFS/.exec(detail || "")?.[1]);
+        const uncenteredRms = Number(/raw-before-dc=(-?[\d.]+)dBFS/.exec(detail || "")?.[1]);
+        const normalizedRms = Number(/normalized-rms=(-?[\d.]+)dBFS/.exec(detail || "")?.[1]);
+        const noise = Number(/noise=(-?[\d.]+)dBFS/.exec(detail || "")?.[1]);
+        const threshold = Number(/vad-threshold=(-?[\d.]+)dBFS/.exec(detail || "")?.[1]);
+        const gain = Number(/[\s]gain=([\d.]+)x/.exec(detail || "")?.[1]);
+        const speechActive = /\bspeech=1\b/.test(detail || "");
+        if ([rawRms, normalizedRms, noise, threshold, gain].every(Number.isFinite)) {
+          renderInputLevel({ rawRmsDbfs: rawRms, uncenteredRmsDbfs: uncenteredRms,
+            normalizedRmsDbfs: normalizedRms,
+            noiseFloorDbfs: noise, thresholdDbfs: threshold, adaptiveGain: gain, speechActive });
+        }
+      }
       if (event === "input-profile" && detail) {
         try {
           activeInputProfile = JSON.parse(detail);
@@ -1330,6 +1688,9 @@ async function startSession() {
       if (event === "capture-settings" && detail) {
         try {
           activeCaptureSettings = JSON.parse(detail);
+          if (typeof activeCaptureSettings.selectedDeviceMatched === "boolean") {
+            actualInputDeviceMatched = activeCaptureSettings.selectedDeviceMatched;
+          }
         } catch {
           activeCaptureSettings = { raw: detail };
         }
@@ -1432,6 +1793,7 @@ async function cancelStartupSession() {
   if (els.quickPreset) els.quickPreset.disabled = false;
   if (els.resetPreset) els.resetPreset.disabled = false;
   setAdvancedTuningDisabled(false);
+  setAudioInputControlsDisabled(false);
   setStatus(cleanupOk ? "已取消啟動" : "啟動清理未完成，請重新載入頁面",
     cleanupOk ? "idle" : "error");
   appendSttLog("S" + sessionId +
@@ -1483,6 +1845,7 @@ async function stopSession() {
   if (els.quickPreset) els.quickPreset.disabled = false;
   if (els.resetPreset) els.resetPreset.disabled = false;
   setAdvancedTuningDisabled(false);
+  setAudioInputControlsDisabled(false);
   if (!cleanStop) {
     els.diagStt.textContent = "停止清理未完成；請重新載入頁面再開始。";
   }
@@ -1541,6 +1904,7 @@ els.start.addEventListener("click", async () => {
     if (els.quickPreset) els.quickPreset.disabled = false;
     if (els.resetPreset) els.resetPreset.disabled = false;
     setAdvancedTuningDisabled(false);
+    setAudioInputControlsDisabled(false);
   }
 });
 
@@ -1553,7 +1917,8 @@ els.stop.addEventListener("click", () => {
 });
 
 function interruptForPageEvent(eventType) {
-  if (!shouldInterruptForPageEvent(eventType, document.visibilityState)) return;
+  if (!shouldInterruptForPageEvent(eventType, document.visibilityState,
+      els.backgroundListening?.checked === true)) return;
   if (!activeSessionId || captionStopRequested) return;
   const code = eventType === "pagehide" ? "pagehide" : "page-hidden";
   const reason = "字幕已暫停；返回頁面後請手動重新開始。";
@@ -1626,6 +1991,8 @@ els.copyTestReport?.addEventListener("click", () => {
 window.addEventListener("pagehide", () => {
   captionScreenWakeLock.stop();
   void sttProvider?.dispose?.();
+  void stopAudioDiagnosticResources();
+  if (diagnosticPlaybackUrl) URL.revokeObjectURL(diagnosticPlaybackUrl);
 
   for (const track of stream?.getTracks?.() ?? []) {
     track.stop();
@@ -1641,6 +2008,8 @@ if (runtimeSttConfig.provider === "gemini-live-transcribe") {
   els.diagStt.textContent = runtimeSttConfig.websocketUrl
     ? "Google Cloud streaming proxy 已設定"
     : "Google Cloud 已選擇，但缺少 ?ws=wss://.../stt";
+} else if (runtimeSttConfig.provider === "edison-local-asr") {
+  els.diagStt.textContent = "Edison 本機分段字幕 Experimental；模型只在此裝置執行";
 } else {
   els.diagStt.textContent = sttCapabilities.browserSpeech
     ? "可用（Browser fallback）"
