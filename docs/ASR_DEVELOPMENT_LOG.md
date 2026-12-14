@@ -63,6 +63,8 @@ Four complete 45.554-second runs (one first stream, three warm) had identical sc
 
 **NOT TESTED:** comparison to independent held-out Taiwan Mandarin speakers, true microphone/network latency, long-duration service behavior, concurrent sessions, browser captions, reconnect and HearLens UI. This is native library streaming, not Edison HTTP/WebSocket integration.
 
+After merging PR #156 into this worktree's baseline, `npm test` passed **383/383**. The three ASR Lab offline suites passed **4/4**, **6/6**, and **4/4**, and `git diff --check` passed. These checks do not change the model accuracy failures above.
+
 The sanitized machine-readable metrics are in [`asr-development-results/2026-12-15-round-03.json`](asr-development-results/2026-12-15-round-03.json). Reproduce with `benchmark_nemotron_capi.py` and the exact arguments recorded in the JSON. Runtime and model files remain outside Git.
 
 ## Model inventory and next work
