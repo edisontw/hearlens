@@ -1,0 +1,34 @@
+name: ASR lab offline contract
+on:
+  push:
+    paths:
+      - 'tools/asr-lab/**'
+      - 'testdata/audio/**'
+      - 'testdata/benchmark/**'
+      - 'tools/score-benchmark-report.mjs'
+      - '.github/workflows/asr-lab.yml'
+  pull_request:
+    paths:
+      - 'tools/asr-lab/**'
+      - 'testdata/audio/**'
+      - 'testdata/benchmark/**'
+      - 'tools/score-benchmark-report.mjs'
+      - '.github/workflows/asr-lab.yml'
+permissions:
+  contents: read
+jobs:
+  offline-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python tools/asr-lab/benchmark.py --self-test
+      - run: python tools/asr-lab/benchmark_edison_api.py --self-test
