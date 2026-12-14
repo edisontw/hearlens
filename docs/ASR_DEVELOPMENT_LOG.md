@@ -1,6 +1,6 @@
 # HearLens × Edison ASR autonomous development log
 
-Updated 2026-12-15 (Asia/Taipei). HearLens PR #172 was merged at `4899e7f8e9aba54e6de23f497bad9a7de2871ce4`, and opt-in local-caption PR #156 at `a53ebe0e00db47455b4bbf6f30a7ca7d194c5326`. Follow-up lab work is isolated on `codex/asr-streaming-lab-20261215`; Edison service work remains in a separate local-only worktree. No production service or assistive audio path was changed.
+Updated 2026-12-15 (Asia/Taipei). HearLens PR #172 was merged at `4899e7f8e9aba54e6de23f497bad9a7de2871ce4`, opt-in local-caption PR #156 at `a53ebe0e00db47455b4bbf6f30a7ca7d194c5326`, and RTX 3060 Nemotron lab PR #173 at `ece97172fed42a2310e27b087b91ffc7ec5a6221`. The clean local HearLens `main` checkout is fast-forwarded to `origin/main` at `ece9717`; active ASR work is isolated on `codex/asr-streaming-lab-20261215`. The tested Edison commits are fast-forwarded into its clean `codex/edison-local-asr-tts` checkout. No production service or assistive audio path was changed.
 
 Status labels mean:
 
@@ -67,15 +67,35 @@ After merging PR #156 into this worktree's baseline, `npm test` passed **383/383
 
 The sanitized machine-readable metrics are in [`asr-development-results/2026-12-15-round-03.json`](asr-development-results/2026-12-15-round-03.json). Reproduce with `benchmark_nemotron_capi.py` and the exact arguments recorded in the JSON. Runtime and model files remain outside Git.
 
+## Round 4 — Qwen3-ASR through the isolated Edison Vulkan API
+
+**PASS, real RTX 3060 execution and one-fixture score:** The isolated, loopback-only Edison service ran `qwen3-asr-1.7b-q8` for four full-file requests (one first request and three repeats) on the fixed 45.554-second regression WAV. All four tasks reported `device=VULKAN` and `compute_type=quantized`; the expected device was Vulkan, so this run does not claim CUDA inference. The local Q8 weight file was 2,506,723,200 bytes with SHA-256 `9851ab996591a2d0cb0efb216002764b509c86bd40c95e613d7b65b8e69c8a6e`; the local catalog pins `cstr/qwen3-asr-1.7b-GGUF@674df5d44b50a63e7102a18895ed20e3f91de301`. The model card identifies Apache-2.0 licensing and Chinese/dialect support ([official Qwen3-ASR model card](https://huggingface.co/Qwen/Qwen3-ASR-1.7B)). Edison source commit `2451680a0fab46e0f55a61dea07ae124d6e7e69c` was clean.
+
+Across the four repeated requests, raw CER was 4.26% (8 edits / 188 reference characters), key information accuracy was 6/6 (100%), and utterance coverage was 7/9 (77.78%). CER and key-information gates pass on this fixture; there is no utterance-coverage gate in the current acceptance table. The fixture's recording origin is undocumented, requests reuse the same audio, and these results are not an independent speaker or held-out test.
+
+The API-wall P95 was 7.826 s across four responses; the first request was 8.556 s. Repeat worker RTF P95 was 0.0501 from the three captured repeats, but this is a worker elapsed-time/audio-duration ratio, not engine-only compute RTF. Verified warm-model RTF is **NOT TESTED**: the report has zero verified warm samples and the CrispASR response does not expose internal decode timing. The first `model_load_or_health_ms` composite was 3,895.1 ms, with 32.5–47.8 ms on repeats; cold weight load is **NOT TESTED** separately. First-partial and final-caption latencies are **NOT TESTED** because this was the synchronous full-file endpoint.
+
+The service reported 1,023 MiB used at startup and a 5,329 MiB peak out of 12,288 MiB; sampled GPU utilization peaked at 93%. These are host-level samples, not attribution to Qwen alone. Each of the four Edison tasks was deleted and verified as `404`; `audio_retained_after_task_deletion=false`. The sanitized report contains no transcript text or local paths at [`asr-development-results/2026-12-15-round-04-qwen-vulkan.json`](asr-development-results/2026-12-15-round-04-qwen-vulkan.json). Its offline reanalysis records source-report SHA-256 and `inference_repeated=false`; the original run metadata truthfully retains runner `build_dirty=true` at `65c558e`, while the later reporting-only fix is commit `c0756b4`.
+
+**BLOCKED, clean post-commit replay:** No process was stopped. The next GPU replay was deferred because `nvidia-smi` exposed process IDs without names and `wsl.exe --list --running` returned `E_ACCESSDENIED`; the host showed 0% utilization and 1,017 MiB used at the check. This does not invalidate the four captured Vulkan runs, but a fresh run against a clean runner commit awaits host process visibility.
+
+Reproduction command (replace the output placeholder with an isolated local path):
+
+```powershell
+python tools/asr-lab/benchmark_edison_api.py --base-url http://127.0.0.1:18765 --model qwen3-asr-1.7b-q8 --language zh --expected-device vulkan --no-compute-type-check --repeats 3 --out "<local-report-path>"
+```
+
+The first service startup attempt stopped before inference because the isolated data root lacked its `logs` directory. The expected empty service directories were created and the subsequent isolated startup passed readiness; no production data root was changed. After the metric-reporting fix, the API benchmark self-tests passed **8/8**, offline benchmark self-tests **4/4**, Nemotron self-tests **4/4**, and `git diff --check` passed.
+
 ## Model inventory and next work
 
-- **PASS inventory:** the Turbo model is present and executable. Separate local Qwen3-ASR and Breeze ASR weight files are present, but their licenses, language behavior and runnable service paths still need independent verification before A/B testing.
+- **PASS inventory:** the Turbo model is present and executable. The installed Qwen3-ASR Q8 weight hash and Apache-2.0 model card are verified, and its Edison Vulkan route has one fixed-fixture run set. The Breeze-ASR-26 weight and model card are verified, but its runnable Edison path and Taigi accuracy remain **NOT TESTED**.
 - **BLOCKED:** separate Whisper `large-v3` weights are not present locally. No large model download was started.
 - PR #156 is merged; its local provider remains opt-in, with Gemini default. PR #150 remains a draft and unmergeable because its real checkpoint has not been exercised; leave it isolated.
 - **NOT TESTED:** Nemotron 3.5 0.6B, Cache-aware FastConformer, other streaming candidates, and Gemini Transcribe Live. Research rankings are hypotheses, not local results.
 - **NOT TESTED:** the fixed WAV's origin is undocumented. No public speech corpus has yet been selected and license-checked; no synthetic-speech result will be presented as human performance.
 - MeetFlow's HearLens import path has API/database assertions from a separate loopback run, but no browser UI, real ASR, canonical transcript or minutes assertion. It is not an end-to-end ASR acceptance.
 
-Next, publish this isolated lab-only branch for CI review. Verify the installed Qwen3-ASR and Breeze models' model cards, licenses, and runnable paths without downloading extra weights; then decide whether either merits a same-corpus A/B. Measure the exact HearLens OpenCC display-normalized score and implement paced PCM streaming through the actual service before browser E2E. Keep translation and audio enhancement out of the acceptance path until streaming ASR is stable.
+Next, publish this isolated lab-only branch for CI review. Build a licensed held-out corpus and compare Qwen Vulkan, Faster-Whisper CUDA/CPU, and a correctly scoped Taigi set without downloading duplicate weights. Inspect Edison routes for true partial/final streaming, then implement and validate loopback streaming with queue, cancellation, reconnect, and browser virtual-audio E2E. Measure the HearLens OpenCC display-normalized score. Keep translation and audio enhancement out of the acceptance path until streaming ASR is stable.
 
 **Edison intervention needed now:** none. A human acoustic acceptance will still be needed before making claims about microphone capture, real speakers, room noise or assistive hearing outcomes.
