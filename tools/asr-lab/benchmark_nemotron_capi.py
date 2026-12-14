@@ -166,13 +166,15 @@ class CApi:
             raise RuntimeError(f"{operation}_failed_status_{status}")
 
     def create_recognizer(self, model_path: Path, device_index: int,
-                          rnnt_right_context: int, endpoint_silence_ms: int) -> ctypes.c_void_p:
+                          model_chunk_seconds: float, rnnt_right_context: int,
+                          endpoint_silence_ms: int) -> ctypes.c_void_p:
         path_bytes = str(model_path.resolve()).encode("utf-8")
         name_bytes = b"nemotron-3.5-asr-streaming-0.6b"
         backend = BackendConfig(ctypes.sizeof(BackendConfig), device_index)
         model = ModelConfig(ctypes.sizeof(ModelConfig), path_bytes, name_bytes)
         streaming = StreamingConfig(
-            ctypes.sizeof(StreamingConfig), 0.0, 0.0, 0.0, rnnt_right_context
+            ctypes.sizeof(StreamingConfig), model_chunk_seconds, 0.0, 0.0,
+            rnnt_right_context,
         )
         endpointing = EndpointingConfig(
             ctypes.sizeof(EndpointingConfig), True, False, endpoint_silence_ms
@@ -421,6 +423,8 @@ def main() -> None:
     parser.add_argument("--device-index", type=int, default=0)
     parser.add_argument("--language", default="zh-CN")
     parser.add_argument("--chunk-ms", type=int, default=100)
+    parser.add_argument("--model-chunk-seconds", type=float, default=0.16,
+                        help="model streaming window; runtime default is 0.16 s")
     parser.add_argument("--rnnt-right-context", type=int, default=1)
     parser.add_argument("--endpoint-silence-ms", type=int, default=800)
     parser.add_argument("--activity-threshold-dbfs", type=float, default=-45.0)
@@ -430,8 +434,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True,
                         help="new local output path outside this checkout")
     args = parser.parse_args()
-    if args.device_index < 0 or args.chunk_ms < 20 or args.chunk_ms > 1000:
-        parser.error("device index must be nonnegative and chunk size 20..1000 ms")
+    if (args.device_index < 0 or args.chunk_ms < 20 or args.chunk_ms > 1000 or
+            args.model_chunk_seconds <= 0):
+        parser.error("device index must be nonnegative; PCM chunks must be 20..1000 ms and model chunk must be positive")
     if args.rnnt_right_context < -1 or args.endpoint_silence_ms < 100 or args.repeats < 1:
         parser.error("invalid RNNT context, endpoint, or repeats")
     if not args.ffmpeg:
@@ -456,10 +461,12 @@ def main() -> None:
     recognizer = None
     load_s = None
     runs = []
+    failure_code = None
     try:
         api = CApi(library_path)
         recognizer = api.create_recognizer(
-            model_path, args.device_index, args.rnnt_right_context,
+            model_path, args.device_index, args.model_chunk_seconds,
+            args.rnnt_right_context,
             args.endpoint_silence_ms,
         )
         load_s = time.perf_counter() - started
@@ -471,6 +478,10 @@ def main() -> None:
             )
             run["phase"] = "first_stream" if index == 0 else "warm"
             runs.append(run)
+    except Exception as exc:
+        failure_code = str(exc) if isinstance(exc, RuntimeError) and all(
+            char.isascii() and (char.isalnum() or char in "_-") for char in str(exc)
+        ) else type(exc).__name__.lower()
     finally:
         if api is not None and recognizer is not None and recognizer.value:
             api.lib.nemo_speech_asr_destroy(recognizer)
@@ -481,7 +492,7 @@ def main() -> None:
     if telemetry["host_vram_start_used_mib"] is not None and telemetry["host_vram_peak_used_mib"] is not None:
         vram_delta = telemetry["host_vram_peak_used_mib"] - telemetry["host_vram_start_used_mib"]
     cuda_confirmed = vram_delta is not None and vram_delta >= 512
-    run_set_complete = len(runs) == args.repeats + 1
+    run_set_complete = len(runs) == args.repeats + 1 and failure_code is None
     warm_compute_rtfs = [run["compute_rtf"] for run in runs if run["phase"] == "warm"]
     first_partial = [run["first_partial_latency_ms"] / 1000 for run in runs
                      if run["first_partial_latency_ms"] is not None]
@@ -497,7 +508,7 @@ def main() -> None:
         "audio_duration_s": round(duration, 4),
         "sample_rate_hz": 16000, "channels": 1,
         "model": model_info,
-        "runtime_version": api.version,
+        "runtime_version": api.version if api is not None else None,
         "runtime_package": "NeMo-Speech.cpp v0.3.1 windows-x86_64-cuda",
         "requested_device": f"cuda:{args.device_index}",
         "gpu_model_allocation_observed": "PASS" if cuda_confirmed else "FAIL",
@@ -505,9 +516,11 @@ def main() -> None:
         "gpu": gpu,
         "config": {"language": args.language, "rnnt_right_context": args.rnnt_right_context,
                    "chunk_ms": args.chunk_ms, "endpoint_silence_ms": args.endpoint_silence_ms,
+                   "model_chunk_seconds": args.model_chunk_seconds,
                    "pace": args.pace, "repeats": args.repeats,
                    "activity_threshold_dbfs": args.activity_threshold_dbfs},
-        "decode_s": round(decode_s, 4), "model_load_s": round(load_s, 4),
+        "decode_s": round(decode_s, 4),
+        "model_load_s": round(load_s, 4) if load_s is not None else None,
         "runs": runs,
         "summary": {
             "warm_compute_rtf_p95": round(percentile(warm_compute_rtfs, 0.95), 5)
@@ -538,12 +551,15 @@ def main() -> None:
         "platform": f"{platform.system()} {platform.release()}",
         "python": platform.python_version(),
         "runner_commit": commit, "runner_dirty": dirty,
+        "failure_code": failure_code,
         "transcript_text_persisted": False,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8") as destination:
         json.dump(report, destination, ensure_ascii=False, indent=2)
-    print("Saved sanitized streaming metrics; transcript text was not written.")
+    print(f"Saved sanitized streaming metrics; execution={report['execution_status']}.")
+    if report["execution_status"] != "PASS":
+        sys.exit(2)
 
 
 class SelfTest(unittest.TestCase):
