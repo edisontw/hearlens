@@ -31,3 +31,4 @@ jobs:
         with:
           node-version: 22
       - run: python tools/asr-lab/benchmark.py --self-test
+      - run: python tools/asr-lab/benchmark_edison_api.py --self-test

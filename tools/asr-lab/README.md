@@ -15,7 +15,21 @@ Use the existing known-good CUDA/CTranslate2 environment or a separate Python ve
 
 On Windows substitute a local absolute output path outside the checkout. The model must already be cached or use an explicit local model directory; only add --allow-download if authorized and needed. GPU absence or unsupported compute type fails explicitly, never silently falls back. For VAD A/B, add --vad and a different output path. Use identical audio, model revision and beam size when comparing compute modes. The current CPU implementation is not assumed to equal faster-whisper CPU; measure its existing API separately. Record model snapshot hashes and GPU/driver/VRAM telemetry in the subsequent host integration round.
 
-The locked WAV is hash-verified. The current repository scorer computes strict CER, predeclared key-field accuracy and utterance coverage; runs include model load time, first inference and three warm timings. RTF = elapsed / audio duration. First yield is a full-file backend metric, NOT streaming first-caption latency; never report it as such. No performance claim is made by --self-test.
+The locked WAV is hash-verified. The current repository scorer computes strict CER, predeclared key-field accuracy and utterance coverage; runs include model load time, first inference and three warm timings. RTF = elapsed / audio duration. First yield is a full-file backend metric, NOT streaming first-caption latency; never report it as such. No performance claim is made by `--self-test`.
+
+The origin of the single fixed Taiwan-Mandarin regression WAV is not documented in the repository. Treat it as one controlled fixture only; it is not a held-out corpus or evidence of human-user performance. Keep synthetic, licensed public, and human-recorded corpora in separate result groups when the dataset inventory is expanded.
+
+## Edison API measurement
+
+`benchmark_edison_api.py` sends only the fixed fixture to a loopback Edison AI Service. It verifies the service binds to `127.0.0.1`, the RTX 3060 is visible, the requested model is ready, the Edison queue is idle, and the returned device and compute type match the requested values. It records worker load/inference timings, API wall time, RTF, VRAM and GPU utilization. Each task is deleted and re-read as `404` before the run can pass. The report stores scores and metadata, not transcript text. Keep the service data root and output reports outside the checkout; use existing model and runtime installations.
+
+Example, after starting an isolated Edison service with its local data root:
+
+    python tools/asr-lab/benchmark_edison_api.py --base-url http://127.0.0.1:8767 --model whisper-large-v3-turbo --language zh --expected-compute-type float16 --repeats 3 --out /path/to/local-results/edison-turbo-fp16.json
+
+Run a separate service instance with the allowlisted `EDISON_ASR_COMPUTE_TYPE=int8_float16` setting for an INT8-FP16 A/B. Stop and restart the isolated service between compute types so the resident worker cannot reuse the previous model. Never send private recordings or a non-loopback URL through this runner. A service/API full-file response is still NOT a streaming caption-latency measurement.
+
+For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash and run metadata; it drops transcript text before writing.
 
 ## Next rounds (no manual input required until physical verification)
 
@@ -32,4 +46,6 @@ Proposed engineering gates (not measured): warm RTF < 0.5; median CER <= 15% and
 
 ## CI and security
 
-Run self-test with standard Python and Node; no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
+Run both Python self-tests with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
+
+Measured results and explicit PASS / FAIL / BLOCKED / NOT TESTED states are maintained in [the ASR development log](../../docs/ASR_DEVELOPMENT_LOG.md).
