@@ -1,0 +1,267 @@
+{
+  "evidence": "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
+  "build": {
+    "commit": "c7cb2b14b37ed364b85cd03d8c992b0718a2fab6",
+    "dirty": false
+  },
+  "browser": {
+    "engine": "chromium",
+    "version": "158.0.8127.108",
+    "executableSource": "configured"
+  },
+  "origin": "http://localhost:8080",
+  "externalStaticDependency": {
+    "name": "OpenCC ESM",
+    "requestsFulfilledLocally": 4
+  },
+  "edison": {
+    "host": "127.0.0.1",
+    "port": 8765,
+    "engine": "crispasr",
+    "model": "qwen3-asr-1.7b-q8"
+  },
+  "defaultProvider": "gemini-live-transcribe",
+  "explicitProvider": "edison-local-asr",
+  "fixture": {
+    "id": "hearlens-zh-tw-regression-v2.wav",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "sourceDurationSeconds": 45.553958333333334,
+    "playedSeconds": 12,
+    "inputAmplitudeScale": 1
+  },
+  "vadSegments": 5,
+  "transcriptCharacters": 65,
+  "vadInput": {
+    "samples": 25,
+    "rawRmsDbfs": {
+      "count": 25,
+      "median": -22.4,
+      "p95": -14.2,
+      "max": -14.1
+    },
+    "rawBeforeDcDbfs": {
+      "count": 25,
+      "median": -22.4,
+      "p95": -14.2,
+      "max": -14.1
+    },
+    "normalizedRmsDbfs": {
+      "count": 25,
+      "median": -20.9,
+      "p95": -12.8,
+      "max": -12.7
+    },
+    "noiseFloorDbfs": {
+      "count": 25,
+      "median": -110,
+      "p95": -96,
+      "max": -41.9
+    },
+    "vadThresholdDbfs": {
+      "count": 25,
+      "median": -86,
+      "p95": -86,
+      "max": -33.9
+    },
+    "speechActiveSamples": 20
+  },
+  "edisonApi": {
+    "statusCodes": [
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "requestLatencyMs": {
+      "count": 5,
+      "median": 1794.3,
+      "p95": 2510.1,
+      "max": 2510.1
+    },
+    "responseHeadersMs": {
+      "count": 5,
+      "median": 1794.1,
+      "p95": 2509.8,
+      "max": 2509.8
+    },
+    "responseBodyReadMs": {
+      "count": 5,
+      "median": 0.2,
+      "p95": 0.3,
+      "max": 0.3
+    },
+    "handlerWaitMs": {
+      "count": 5,
+      "median": 1787.4,
+      "p95": 2503.6,
+      "max": 2503.6
+    },
+    "pipelineStageMs": {
+      "http_upload_and_multipart_ms": {
+        "count": 5,
+        "median": 1,
+        "p95": 1.1,
+        "max": 1.1
+      },
+      "upload_persist_ms": {
+        "count": 5,
+        "median": 0.3,
+        "p95": 12.1,
+        "max": 12.1
+      },
+      "ffprobe_validation_ms": {
+        "count": 5,
+        "median": 27.9,
+        "p95": 85.2,
+        "max": 85.2
+      },
+      "model_validation_ms": {
+        "count": 5,
+        "median": 42.1,
+        "p95": 47.1,
+        "max": 47.1
+      },
+      "silence_detection_ms": {
+        "count": 5,
+        "median": 29.3,
+        "p95": 48.3,
+        "max": 48.3
+      },
+      "enqueue_ms": {
+        "count": 5,
+        "median": 1.4,
+        "p95": 1.5,
+        "max": 1.5
+      },
+      "queue_wait_ms": {
+        "count": 5,
+        "median": 3.1,
+        "p95": 4.2,
+        "max": 4.2
+      },
+      "gpu_gate_ms": {
+        "count": 5,
+        "median": 1079.7,
+        "p95": 1119.8,
+        "max": 1119.8
+      },
+      "gpu_resource_wait_ms": {
+        "count": 5,
+        "median": 1172.8,
+        "p95": 1215.8,
+        "max": 1215.8
+      },
+      "model_load_or_health_ms": {
+        "count": 5,
+        "median": 52.2,
+        "p95": 68,
+        "max": 68
+      },
+      "crisp_api_roundtrip_ms": {
+        "count": 5,
+        "median": 285.1,
+        "p95": 897.7,
+        "max": 897.7
+      },
+      "opencc_postprocess_ms": {
+        "count": 5,
+        "median": 0.1,
+        "p95": 18.1,
+        "max": 18.1
+      },
+      "transcript_exports_ms": {
+        "count": 5,
+        "median": 0.6,
+        "p95": 12.5,
+        "max": 12.5
+      }
+    },
+    "modelCache": {
+      "coldLoads": 0,
+      "warmRequests": 0
+    },
+    "clientPendingSegments": {
+      "samples": 15,
+      "max": 1,
+      "pendingAfterStop": 0,
+      "queuedSegmentAudioSeconds": 12.32
+    },
+    "edisonQueue": {
+      "samples": 32,
+      "maxQueued": 1,
+      "maxActive": 1
+    },
+    "captionRenderAfterResponseMs": {
+      "count": 5,
+      "median": 2.3,
+      "p95": 4.6,
+      "max": 4.6
+    },
+    "responseSegments": 5,
+    "boundedTimestamps": true,
+    "responseTimestampRangeSeconds": {
+      "startMin": 0,
+      "endMax": 2.89
+    },
+    "averageHandlerWaitMs": 1903.1
+  },
+  "mobileLayout": {
+    "viewportWidth": 390,
+    "documentWidth": 390,
+    "horizontalOverflow": false,
+    "captionVisible": true,
+    "captionFits": true,
+    "captionWidth": 345,
+    "captionFontSize": "32px"
+  },
+  "captionUi": {
+    "statusAfterStop": "已停止",
+    "domUpdates": 6,
+    "state": "idle",
+    "sourceEndedEvent": false,
+    "diagnostic": "Edison 本機分段辨識完成",
+    "backlogGuardAfterSeconds": null,
+    "reviewMeta": "本次對話 · 顯示 5 / 5 段已確認字幕",
+    "confirmedRows": 5,
+    "confirmedTotal": 5,
+    "timestampLabels": 5,
+    "textLength": 65
+  },
+  "audioCoverage": {
+    "fixtureSecondsPlayed": 12,
+    "asrRequests": 5,
+    "successfulResponses": 5,
+    "pendingSegmentsAfterStop": 0,
+    "providerDiagnostic": "Edison 本機分段辨識完成"
+  },
+  "gpu": {
+    "beforeMiB": {
+      "used": 1023,
+      "free": 11091
+    },
+    "sampleCount": 32,
+    "sampledPeakUsedMiB": 4660,
+    "sampledMinFreeMiB": 7454,
+    "sampledUtilizationPct": {
+      "count": 32,
+      "median": 0,
+      "p95": 74,
+      "max": 97
+    },
+    "afterMiB": {
+      "used": 4590,
+      "free": 7524
+    }
+  },
+  "serviceInterruption": {
+    "refusedLoopbackPort": 18765,
+    "failClosed": true,
+    "cloudRequests": 0
+  },
+  "cleanup": {
+    "deletedTaskIds": 5,
+    "verifiedNotFound": 5,
+    "allDeleted": true
+  }
+}
