@@ -27,7 +27,7 @@ With Edison running and idle on `127.0.0.1:8765`, its configured HearLens CORS o
 node tools/edison-live-acceptance.mjs
 ```
 
-The optional runner needs Playwright and its Chromium installation provisioned on the Windows host; they are intentionally not runtime dependencies of HearLens. It serves only the web app and fixed test WAV on IPv6 loopback `::1:8080`, then deletes every Edison task created by the run.
+The optional runner needs Playwright and either its managed Chromium or a configured local Chromium-based browser; neither is a runtime dependency of HearLens. It serves only the web app and fixed test WAV on IPv6 loopback `::1:8080`, then deletes every Edison task and verifies each ID returns `404`. Use `--browser-executable <path>` (or `HEARLENS_BROWSER_EXECUTABLE`) to select an already-installed browser. `--report <path>` writes a report outside the repository; the report stores transcript character count, never the recognized text. It also checks the 390×844 caption layout.
 
 ## Evidence limits
 
