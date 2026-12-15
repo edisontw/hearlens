@@ -1,22 +1,22 @@
 # HearLens × Edison ASR autonomous development progress
 
-Updated: 2026-12-15 (Asia/Taipei)
+Updated: 2026-12-15 18:03 (Asia/Taipei; handoff, development paused)
 Active HearLens branch: codex/asr-live-partials-20261215
-Current branch head before this evidence update: 6646f948b4b6008e78671f7200fc58cecb0a1574
+PR #178 product branch head at handoff: 8e35b52b0a55dd8fa03a6c4fd39dd78c30f3c46b
 Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6f7b62d697455dd87a608ca540519e83eaffb5
 
 ## Branch and merge status
 
-- PASS — GitHub main is 0dea44221af33da667b71802849b17168426b585 and matches the local origin/main ref.
+- PASS — GitHub main and local origin/main are synchronized at 1557567898ced1fae267cb15923d2bb4ab223b14 (PR #179 squash merge).
 - PASS — HearLens PR #156 is merged at a53ebe0e00db47455b4bbf6f30a7ca7d194c5326.
 - PASS — ASR Lab PR #172 is merged at 4899e7f8e9aba54e6de23f497bad9a7de2871ce4.
-- FAIL — PR #178 remains Draft because CER, key-information accuracy, and first-caption latency gates fail. Do not merge it until acceptance gates and regression requirements pass.
+- FAIL / DIRTY — PR #178 remains Draft at 8e35b52b0a55dd8fa03a6c4fd39dd78c30f3c46b. CER, key-information accuracy, first-caption latency, and text-bearing partial-preview gates fail; GitHub reports mergeability dirty after main advanced. Do not merge or rewrite its branch during this handoff.
 - BLOCKED — PR #150 remains a separate Draft for Taigi CPU ASR; the pinned model has not been installed or validated. It is not part of the Edison GPU path.
 - BLOCKED — Edison test source remains local-only under project policy; do not push or merge that Edison branch.
 - PASS — The Edison main worktree and formal service were left unchanged. No other worktree was overwritten.
 - PASS (limited scope) — MeetFlow synthetic loopback import API/database assertions passed; the initial cleanup receipt remains FAIL and a later observation is supplemental PASS. UI, real audio/ASR, canonical transcript, and minutes are NOT TESTED. The runner fix remains a candidate tree/patch only; no MeetFlow commit was created because Git author identity was unavailable. The existing MeetFlow worktree with unrelated local changes was left untouched.
 
-Current exact-head checks at HearLens commit 6646f94: CI, ASR lab offline contract, and Web UI Chromium E2E are PASS; Android callback research was still IN_PROGRESS at last check. This corpus-runner change has not yet triggered exact-head CI.
+PR #178 product head 8e35b52 exact-head workflows: PASS 4/4 (CI, ASR Lab offline contract, Web UI Chromium E2E, Android AAudio callback research); product acceptance still FAIL. PR #179 tools-only head ad228486 exact-head workflows: PASS 3/3 after one Android workflow rerun.
 
 ## Round status
 
@@ -25,7 +25,7 @@ Current exact-head checks at HearLens commit 6646f94: CI, ASR lab offline contra
 | 1. GPU and environment | PASS | Round 16 Faster-Whisper CUDA was verified on RTX 3060; matched Turbo FP16 peak 3,087 MiB. Round 15 also exercised the real Edison GPU worker. |
 | 2. Accuracy and model comparison | FAIL | Matched Round 16 Turbo FP16 CER 22.34%, key fields 6/6, utterance coverage 5/9. CER target remains unmet; current Edison CPU API route is NOT TESTED. |
 | 3. Native streaming model evaluation | FAIL | Existing Nemotron CUDA C API run: compute RTF P95 0.237 and first partial P95 537 ms, but CER 40.43%, key fields 3/6, coverage 0/9; fallback counter is NOT INSTRUMENTED. |
-| 4. Expanded independent corpus | BLOCKED / NOT TESTED | Offline runner and CI self-tests are added; Common Voice data were not downloaded or run. Official download conditions require authorization. The fixed fixture still has undocumented provenance. |
+| 4. Expanded independent corpus | BLOCKED / NOT TESTED | Offline runner and CI self-tests are added. Edison authorized Common Voice 28.0 use subject to no speaker identification; acquisition remains BLOCKED at authenticated Data Collective access/terms because Chrome computer-use approval was denied. No credential or archive was accessed; no corpus inference occurred. The fixed fixture still has undocumented provenance. |
 | 5. Real-time optimization | FAIL | 2.0s completed without backlog and warm RTF measured 0.1741, but first caption was 5.52s and CER was 40.43%; no text-bearing partial preview was emitted. Keep product default at 2.5s. |
 | 6. Edison service integration | PASS | Round 15 used the isolated real service; 23/23 transient calls were deleted and returned 404 on lookup. Multi-user and 60-minute behavior remain untested. |
 | 7. HearLens browser E2E | PASS | Round 15 full-fixture Chromium virtual-microphone flow, stop-to-idle, 390px caption layout, and disconnected-endpoint fail-closed checks passed. Reconnect and long-run tests remain untested. |
@@ -177,16 +177,23 @@ PR #178 remains Draft. Do not merge or change the product default: CER, key-info
 - Confirmed the official Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) release is CC0-1.0, 2.96 GB compressed, and intended for ASR. It is read speech, not natural conversation; official metadata reports sparse 60+ age representation.
 - Edison authorized download for ASR evaluation subject to no speaker identification. We will also obey the published no-re-host/re-share and no-voice-cloning restrictions. The official API requires an authenticated Data Collective account and prior website terms acceptance. Computer-use review denied launching Google Chrome, so acquisition is BLOCKED at the account/terms step. No API credential was accessed or created; no archive, extraction, or corpus inference occurred.
 - Added tools/asr-lab/benchmark_corpus.py. It reads the dataset in place, verifies train/dev/test speaker separation in memory, supports deterministic speaker-balanced dev/test samples, disables model downloads, checks actual CUDA device and precision, and writes aggregate-only CER/latency/RTF/GPU receipts without sample text, clip paths, or speaker IDs. A full test split is the only mode that can mark the 15% read-speech CER gate; dev and sampled test runs remain NOT EVALUATED.
-- Added 7 offline corpus self-tests and wired them into ASR Lab CI. Original combined PR branch validation: Python self-tests 26/26, focused Node 8/8, full HearLens 396/396 PASS. Isolated tools-only candidate validation: Python self-tests 24/24, full HearLens 391/391, py_compile PASS. Prompt/hotword content is now represented only by SHA-256 and character count; self-tests verify raw prompt content is absent. GitHub exact-head checks for this candidate: NOT RUN.
+- Added 7 offline corpus self-tests and wired them into ASR Lab CI. Original combined PR branch validation: Python self-tests 26/26, focused Node 8/8, full HearLens 396/396 PASS. Isolated tools-only candidate validation: Python self-tests 24/24, full HearLens 391/391, py_compile PASS. Prompt/hotword content is now represented only by SHA-256 and character count; self-tests verify raw prompt content is absent. PR #179 exact-head GitHub workflows: PASS 3/3 (CI, ASR Lab offline contract, Android AAudio callback research; Android passed after one retry).
 - The isolated codex/asr-lab-tools-20261215 branch contains 14 benchmark/test/evidence commits cherry-picked from the active ASR work, excluding the two product behavior commits and their transient-contract fixture update, plus a privacy hardening commit. Implementation includes the ASR Lab workflow, CPU/CUDA benchmarkers, GPU telemetry, browser scorer, and independent corpus runner; sanitized receipts remain under docs/asr-development-results/. No other checkout or worktree was changed.
 - New CPU/GPU CER, latency, RTF, and VRAM: NOT TESTED because no corpus inference was run.
 
-Next: complete the official Data Collective sign-in and dataset terms step through an approved path, then run a speaker-balanced dev sample on the existing Turbo FP16 CUDA environment and matched CPU/API baselines. Freeze settings before scoring the complete test split. Keep Common Voice read-speech metrics separate from spontaneous/elderly and synthetic speech. No Edison service deployment or formal-service change is needed.
+On resume, resolve the approved Data Collective access/terms path, then run a speaker-balanced dev sample on the existing Turbo FP16 CUDA environment and matched CPU/API baselines. Freeze settings before scoring the complete test split. Keep Common Voice read-speech metrics separate from spontaneous/older-adult and synthetic speech. No Edison service deployment or formal-service change is needed.
 
 
-## Branch reconciliation — 2026-12-15
+## Branch reconciliation and handoff — 2026-12-15
 
-- HearLens `main` is clean at `0dea442`, matching `origin/main`. Edison AI Service checkout is clean on `codex/edison-local-asr`; no service files were changed.
-- PR #172 and PR #156 are merged. PR #178 exact-head CI, ASR Lab, Chromium E2E and Android AAudio checks all pass (4/4), but product CER and first-caption gates fail; keep it Draft. PR #150 remains Draft because Breeze-ASR weights were not installed or tested.
-- The new tools-only branch is based on `main`; transient caption product changes are excluded so ASR Lab tooling can be reviewed independently. Existing experiment worktrees remain clean and preserved.
-- Merge status for this branch: NOT MERGED; local verification PASS; exact-head GitHub checks NOT RUN.
+- PASS — HearLens main is clean at 1557567 and matches origin/main. PR #179 (codex/asr-lab-tools-20261215, head ad228486) was squash-merged as 1557567898ced1fae267cb15923d2bb4ab223b14. Its CI, ASR Lab offline contract, and Android AAudio callback workflows all passed; Android passed after one retry following Maven Central HTTP 429 responses.
+- PASS — Local verification on the PR #179 candidate: HearLens tests 391/391, Python self-tests 24/24, py_compile, and diff checks passed. Common Voice inference remains NOT TESTED.
+- FAIL / DIRTY — PR #178 remains Draft at 8e35b52b0a55dd8fa03a6c4fd39dd78c30f3c46b; product acceptance fails and GitHub reports mergeability dirty after main advanced. Its worktree was left untouched. PR #150 remains Draft; Breeze weights and inference are NOT TESTED.
+- PASS — The tools-only ASR Lab changes are now on main. Product changes remain in the existing PR #178 worktree. No branch or worktree was deleted, rewritten, or overwritten.
+- PASS — Edison AI Service is clean on codex/edison-local-asr-tts at HEAD 6af5d5aeb21abd96e5fb49a089389dee082b748c; no service files were changed.
+- HOST snapshot at 18:02:50 +08:00: RTX 3060 had 647/12,288 MiB in use and 8% utilization; nvidia-smi listed Windows desktop/browser processes. No listeners were present on known local AI ports 8765, 8766, 8095, or 8188. No service/model lifecycle operation was performed.
+- PASS — An existing Edison synthetic Mandarin WAV was checked by metadata only: 20.598458 seconds, 908,438 bytes, SHA-256 747f0e39930c04774d770a05b0d466d9b5a55491c1a6e6a32e72639962b3f3b0. No inference was run on it during this handoff.
+- BLOCKED / NOT TESTED — Dataset use is authorized subject to no speaker identification, re-hosting/sharing, or voice cloning. Mozilla Common Voice 28.0 acquisition needs authenticated Data Collective access and website terms; Chrome computer-use approval was denied. No credential or archive was accessed, and no data were downloaded or extracted.
+- PAUSED — No new test, GPU run, service start, deployment, or merge was performed for this handoff. Existing branches and worktrees were preserved. The hourly heartbeat pause was requested, but ID 2576746f-1f97-4b67-aafb-f9731cfcd74d is inaccessible in the current automation context; the automation reviewer rejected updating an unverified ID. Do not retry through another route.
+
+Next planning focus: identify an approved Common Voice access path, then complete an independent dev-set evaluation before product acceptance or default changes.
