@@ -2,7 +2,7 @@
 
 Updated: 2026-12-15 (Asia/Taipei)
 Active HearLens branch: codex/asr-live-partials-20261215
-Current branch head before this evidence update: 18854dd5223b4f3d9a4cecc8e9ba7bef4196bca3
+Current branch head before this evidence update: 5230681e91194d5598c8fdc604675731c467b18d
 Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6f7b62d697455dd87a608ca540519e83eaffb5
 
 ## Branch and merge status
@@ -14,16 +14,17 @@ Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6
 - BLOCKED — PR #150 remains a separate Draft for Taigi CPU ASR; the pinned model has not been installed or validated. It is not part of the Edison GPU path.
 - BLOCKED — Edison test source remains local-only under project policy; do not push or merge that Edison branch.
 - PASS — The Edison main worktree and formal service were left unchanged. No other worktree was overwritten.
+- PASS (limited scope) — MeetFlow synthetic loopback import API/database assertions passed; the initial cleanup receipt remains FAIL and a later observation is supplemental PASS. UI, real audio/ASR, canonical transcript, and minutes are NOT TESTED. The runner fix remains a candidate tree/patch only; no MeetFlow commit was created because Git author identity was unavailable. The existing MeetFlow worktree with unrelated local changes was left untouched.
 
-Current exact-head checks at HearLens commit 18854dd: 4/4 GitHub workflow runs completed successfully (CI, ASR lab offline contract, Web UI Chromium E2E, Android callback research). The Round 15 evidence commit will trigger a new exact-head run.
+Current exact-head checks at HearLens commit 5230681: 4/4 GitHub workflow runs completed successfully (CI, ASR lab offline contract, Web UI Chromium E2E, Android callback research). The Round 16 evidence commit will trigger a new exact-head run.
 
 ## Round status
 
 | Round | Status | Evidence |
 | --- | --- | --- |
-| 1. GPU and environment | PASS | Round 15: real RTX 3060 inference; explicit CUDA worker guard; sampled VRAM peak 3,170 MiB and GPU utilization reached 100%. |
-| 2. Accuracy and model comparison | FAIL | Round 15 CER 40.43% and key information 83.33% on the fixed fixture; CPU API and other model comparison remain incomplete. |
-| 3. Native streaming model evaluation | NOT TESTED | Nemotron, Cache-aware FastConformer, and other streaming models have not been validated here. |
+| 1. GPU and environment | PASS | Round 16 Faster-Whisper CUDA was verified on RTX 3060; matched Turbo FP16 peak 3,087 MiB. Round 15 also exercised the real Edison GPU worker. |
+| 2. Accuracy and model comparison | FAIL | Matched Round 16 Turbo FP16 CER 22.34%, key fields 6/6, utterance coverage 5/9. CER target remains unmet; current Edison CPU API route is NOT TESTED. |
+| 3. Native streaming model evaluation | FAIL | Existing Nemotron CUDA C API run: compute RTF P95 0.237 and first partial P95 537 ms, but CER 40.43%, key fields 3/6, coverage 0/9; fallback counter is NOT INSTRUMENTED. |
 | 4. Expanded independent corpus | NOT TESTED | No independent licensed human-speech development/test split was run. Fixture recording provenance is undocumented. |
 | 5. Real-time optimization | FAIL | 2.0s completed without backlog and warm RTF measured 0.1741, but first caption was 5.52s and CER was 40.43%; no text-bearing partial preview was emitted. Keep product default at 2.5s. |
 | 6. Edison service integration | PASS | Round 15 used the isolated real service; 23/23 transient calls were deleted and returned 404 on lookup. Multi-user and 60-minute behavior remain untested. |
@@ -72,31 +73,70 @@ Receipt: [Round 14 compact sanitized metrics](asr-development-results/2026-12-15
 - CER 40.43% (76/188 edits), key information 83.33% (5/6), utterance coverage 44.44% (4/9): all accuracy acceptance goals FAIL. First-caption fixture proxy 5,518.8 ms FAIL; last-activity-to-final proxy 1,434.2 ms in one run, not a P95 population. No text-bearing partial previews were emitted.
 - CUDA did not fall back: the worker explicitly constructs Faster-Whisper with device=cuda, verifies CTranslate2 device availability and the loaded device/precision, and raises on mismatch. 78 GPU samples showed 3,170 MiB peak / 12,288 MiB and utilization P95/max 100%. GPU returned to 672 MiB / 0% after official shutdown.
 - 23 transient requests were confirmed deleted; all 23 task lookups returned 404. Postflight: zero persisted tasks, input/job/output files, listeners, runtime control, or log bytes; no cloud requests. Temporary fixture writes occurred during inference and were removed before response.
-- Local npm test: 396/396 PASS; focused RTF tests 3/3 PASS. The 18854dd GitHub workflow runs were 4/4 successful.
+- Local npm test: 396/396 PASS; focused RTF tests 3/3 PASS. The 18854dd GitHub workflow runs were 4/4 successful; the later 5230681 exact-head workflows were also 4/4 successful.
 - Sanitized compact metrics: [Round 15](asr-development-results/2026-12-15-round-15-live-worker-rtf.json). The report contains numeric scores and timing only, no captions, reference text, task IDs, or local paths; the full sanitized browser receipt remains outside Git.
 
 Keep PR #178 Draft. Do not promote the 2.0 s test override or merge while quality and first-caption latency gates fail.
+
+## Round 3 — Nemotron native streaming result
+
+**Runtime execution: PASS; ASR acceptance: FAIL.** This records the existing pinned CUDA C API run; the same configuration was not repeated.
+
+- Candidate: NVIDIA Nemotron 3.5 ASR Streaming 0.6B, revision 1c8deaecc64b91f034d73e08dd8b64625eb3395d, Q8 GGUF, 741,548,352 bytes, SHA-256 A5C435F294EEA8F88CE68DD27B8C3BFEA7F777CB2FBBA04FCD30EAA555F429AE. The model card lists OpenMDW-1.1 terms.
+- Runtime: NeMo-Speech.cpp 0.3.1, RTX 3060 12,288 MiB, explicitly requested cuda:0; model GPU allocation PASS. The C API does not expose a CPU-fallback counter, so silent fallback count is NOT INSTRUMENTED.
+- Same fixed 45.554 s fixture, 100 ms PCM input chunks, 0.16 s model chunks, RNNT right context 1, real-time paced. Model load 0.1718 s; audio decode 0.0361 s.
+- Warm compute RTF P95 0.23699 PASS; first-partial P95 0.537 s PASS; final-after-last-active P95 0.1634 s PASS. Paced wall RTF P95 was 1.0024, just over real-time.
+- CER 40.43% (76/188 edits), key information 50% (3/6), utterance coverage 0/9: quality FAIL. Independent held-out corpus NOT TESTED. The run’s durable report says transcript text was not persisted.
+- GPU sampling: 900 samples, average utilization 26.7%, maximum 88%, absolute VRAM peak 2,341 / 12,288 MiB.
+
+Receipt: [Round 3 compact sanitized result](asr-development-results/2026-12-15-round-03-nemotron-streaming.json). NVIDIA lists the model under OpenMDW-1.1; these results are local measurements, not vendor claims.
+
+## Round 16 — matched full-file model matrix on RTX 3060
+
+**CUDA execution: PASS; quality acceptance: FAIL.** These are offline full-file runs on one fixed fixture, not live-caption or held-out speech results.
+
+- Fixture: zh-tw-regression-v2, 45.553958 s, SHA-256 cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da; origin undocumented. Each mode ran once cold/first and three warm repetitions with the same benchmark runner, beam size 5, language zh, VAD enabled, previous-text conditioning disabled, and Edison’s fixed Taiwan-Traditional-Chinese prompt.
+- Environment: Faster-Whisper 1.2.1, CTranslate2 4.6.2, FFmpeg 9.1, RTX 3060 12,288 MiB, driver 610.88. The runner checked CTranslate2 CUDA availability and actual_device=cuda; GPU telemetry observed real allocation. All matched reports used clean runner commit 5230681.
+- Models: local Turbo artifact SHA-256 e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da; Systran large-v3 pinned to revision edaa852ec7e145841d8ffdb056a99866b5f0a478, MIT, 3,087,284,237 bytes, verified SHA-256 69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1.
+- Warm RTF column is the maximum of only three warm samples (nearest-rank P95 at this tiny sample count); do not treat it as a stable population P95. “First segment yield” is from a full-file offline decode and is not first-caption streaming latency.
+
+| Model / device | Load s | First inference s | First full-file segment yield s | Warm RTF max (n=3) | CER | Key info | Utterance coverage | Sampled absolute VRAM peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Turbo CPU INT8, 6 threads | 2.168 | 10.177 | 5.456 | 0.2238 | 22.87% | 6/6 | 5/9 | 672 MiB |
+| Turbo CUDA FP16 | 1.344 | 1.628 | 1.098 | 0.0276 | 22.34% | 6/6 | 5/9 | 3,087 MiB |
+| Turbo CUDA INT8-FP16 | 2.212 | 1.609 | 1.113 | 0.0261 | 22.87% | 6/6 | 5/9 | 2,095 MiB |
+| large-v3 CUDA FP16 | 2.485 | 4.038 | 2.503 | 0.0832 | 23.40% | 6/6 | 5/9 | 4,911 MiB |
+| large-v3 CUDA INT8-FP16 | 4.024 | 4.047 | 2.537 | 0.0806 | 23.40% | 6/6 | 5/9 | 2,959 MiB |
+
+- On this fixture, Turbo FP16 is the best measured balance: CER 22.34%, key fields 6/6, and about 8.1× lower warm RTF than the matched six-thread Turbo CPU INT8 run. Turbo INT8-FP16 saves about 1 GiB of sampled VRAM and is slightly faster, with CER 0.53 percentage points higher. Large-v3 did not improve accuracy and was about 3× slower than Turbo under the matched decode settings.
+- The exact Edison decoder settings matter. An earlier direct Turbo run with previous-text conditioning enabled and no prompt measured CER 38.30%; VAD alone did not change it. Matching the worker’s VAD, condition_on_previous_text=false, and prompt returned CER 22.34% and 5/9 coverage, matching the earlier Edison API fixture score. The nonmatching run is excluded from model selection.
+- The first benchmark invocation stopped before inference because FFmpeg was not on PATH. Passing the already-installed FFmpeg 9.1 executable fixed the harness; no runtime or model package was installed.
+- All model modes meet full-file compute RTF <0.5. CER still fails the <=15% target. Current Edison CPU API route, first-caption/final-caption P95, 60-minute soak, and independent licensed held-out corpus remain NOT TESTED. Do not merge PR #178 or change the product default based on this single fixture.
+- Compact receipt contains only numeric summaries, model hashes, and decode settings. Transcript text and host-local paths are excluded; raw benchmark JSON remains outside Git.
+
+Receipt: [Round 16 compact model matrix](asr-development-results/2026-12-15-round-16-model-matrix.json). The pinned [Systran model card](https://huggingface.co/Systran/faster-whisper-large-v3/tree/edaa852ec7e145841d8ffdb056a99866b5f0a478) identifies the CTranslate2 format, multilingual support, and MIT license.
 
 ## Acceptance gates
 
 | Gate | Status | Current evidence |
 | --- | --- | --- |
-| Taiwan Mandarin CER <=15% | FAIL | Round 15: 40.43%; Round 14 best mean 25.80% at 2.5s. One fixed fixture. |
-| Key-information accuracy >=95% | FAIL | Round 15: 83.33% (5/6); one fixed fixture only. |
+| Taiwan Mandarin CER <=15% | FAIL | Round 16 matched Turbo FP16 is 22.34% (42/188 edits); one fixture only. |
+| Key-information accuracy >=95% | FAIL (live) | Round 15 streaming was 83.33% (5/6); matched Round 16 full-file models were 100% (6/6). Keep the protocol distinction; one fixture only. |
 | First-caption latency P95 <=1.5 s | FAIL | Round 15 single-run proxy 5.519 s; prior fixture proxies were also above target. This is not a P95 population or physical speech-onset measure. |
 | Final-caption latency P95 <=2.5 s | FAIL | Round 15 single run 1.434 s; prior 2.0s runs ranged 1.477–3.117 s. Samples are too few to establish P95. |
-| Warm GPU RTF <0.5 | PASS (single run) | Round 15 aggregate 0.1741 across 22 warm requests; per-request P95 0.2475. One fixture only, repeated audio is counted per request. |
+| Warm GPU RTF <0.5 | PASS (single fixture) | Round 15 streaming worker aggregate 0.1741; Round 16 matched Turbo FP16 warm max 0.0276 over three samples. Neither establishes 60-minute behavior. |
 | 60-minute continuous run | NOT TESTED | No soak test. |
-| CUDA silently falling back to CPU | PASS | Worker checks CTranslate2 CUDA availability, constructs with device=cuda, and raises if loaded device/precision differs; GPU telemetry confirms real use. |
+| CUDA silently falling back to CPU | PASS (Faster-Whisper) | Round 15 worker and Round 16 benchmark explicitly verify the loaded CUDA device; Nemotron C API fallback counter is NOT INSTRUMENTED. |
 | Private audio not retained after test | PASS | Isolated DataRoot postflight found zero task rows and input/job/output files. Temporary writes during inference occurred. |
 | Automated browser E2E | PASS | Four full-fixture runs passed; no cloud requests; mobile layout and fail-closed checks passed. |
-| Original regression checks | PASS | Local npm test 396/396 at this change; 4/4 GitHub workflow runs passed at 18854dd. New evidence commit checks are pending. |
+| Original regression checks | PASS at 5230681 | npm test 396/396 and 4/4 exact-head workflows passed at 5230681. The upcoming evidence-only commit still needs its own GitHub checks. |
 
 ## Failures and next actions
 
 - 1.0s chunks overload the client cadence: 42–43 API requests and up to 9 pending client segments; 1.5s/2.0s stayed at one pending segment but their CER remained 39–61%.
 - Exact warm worker RTF is now measured and covered by unit tests; the single full-fixture run passes RTF <0.5. Accuracy and first-caption latency remain FAIL.
-- Next: continue model/decoder investigation and expand the licensed human-speech held-out set; preserve the production default until accuracy and latency gates pass.
-- Then validate with an independent licensed human-speech corpus, a held-out split, reconnect/concurrency, and a 60-minute soak.
-- Recheck the newest research reports before starting native streaming model downloads. No model weights were downloaded in this round.
-- Edison intervention required: none for these rounds.
+- Next: test the current Edison CPU API route separately; Round 16 CPU numbers are direct offline inference, not the service API. Keep the selected GPU model opt-in while the fixed-fixture CER and live first-caption gates fail.
+- Build licensed development and held-out speech sets, report synthetic and human sources separately, then retest the model/decoder matrix before tuning against the holdout.
+- Nemotron’s native streaming runtime is real and fast enough on compute RTF, but its fixed-fixture quality fails; investigate Mandarin locale/prompt handling and its uninstrumented fallback state before another model run.
+- Continue reconnect, concurrency/backpressure, 60-minute soak, and full browser integration checks. Keep the independent HearLens MeetingFlow import UI/audio/ASR checks NOT TESTED.
+- No paid API, service deployment, public port, formal service change, or assistive audio-path change occurred. Edison intervention required: none.
