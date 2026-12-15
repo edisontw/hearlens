@@ -1,0 +1,335 @@
+{
+  "schemaVersion": 1,
+  "evidence": "Repeated real Chromium UI and loopback Edison model inference using a fixed HearLens virtual-microphone WAV fixture",
+  "evaluation": {
+    "sessionCount": 20,
+    "warmupSessionsExcludedFromPercentiles": 1,
+    "scoredSessionCount": 19,
+    "invalidMeasurementSessions": 0,
+    "percentileMethod": "nearest rank: sorted[ceil(p*n)-1]",
+    "fixtureActivityMethod": "20 ms multichannel RMS windows at or above -45 dBFS; sustained runs of at least 80 ms; fixture recording provenance is undocumented"
+  },
+  "metrics": {
+    "fixtureActivityToFirstCaptionMs": {
+      "count": 19,
+      "median": 4061.1,
+      "p95NearestRank": 4224.5,
+      "max": 4224.5
+    },
+    "lastFixtureActivityToFinalCaptionMs": {
+      "count": 19,
+      "median": 1648.1,
+      "p95NearestRank": 1812,
+      "max": 1812
+    }
+  },
+  "modelCacheObservability": {
+    "reportedColdLoads": 0,
+    "reportedWarmRequests": 0,
+    "status": "NOT INSTRUMENTED BY SELECTED ENGINE"
+  },
+  "provisionalComparisons": {
+    "firstCaption": {
+      "status": "FAIL (FIXTURE PROXY)",
+      "thresholdMs": 1500,
+      "p95Ms": 4224.5,
+      "equivalentToSpeechOnsetOrHumanUtteranceEnd": false
+    },
+    "finalCaption": {
+      "status": "PASS (FIXTURE PROXY ONLY)",
+      "thresholdMs": 2500,
+      "p95Ms": 1812,
+      "equivalentToSpeechOnsetOrHumanUtteranceEnd": false
+    }
+  },
+  "sessionOutcomes": [
+    {
+      "session": 1,
+      "warmupExcluded": true,
+      "measurementValid": true,
+      "firstCaptionMs": 4079.1,
+      "finalCaptionMs": 1602.1,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 2,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4007.9,
+      "finalCaptionMs": 1648.1,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 3,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4038.2,
+      "finalCaptionMs": 1588.8,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 4,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4121.6,
+      "finalCaptionMs": 1636.3,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 5,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4024.6,
+      "finalCaptionMs": 1634.9,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 6,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4224.5,
+      "finalCaptionMs": 1760.9,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 7,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 3988.5,
+      "finalCaptionMs": 1646.6,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 8,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4172.8,
+      "finalCaptionMs": 1698.4,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 9,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4107.2,
+      "finalCaptionMs": 1728.8,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 10,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 3992.2,
+      "finalCaptionMs": 1648,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 11,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4152.5,
+      "finalCaptionMs": 1625.6,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 12,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 3998,
+      "finalCaptionMs": 1635.1,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 13,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 3891.4,
+      "finalCaptionMs": 1587.8,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 14,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4177.6,
+      "finalCaptionMs": 1812,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 15,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4167.9,
+      "finalCaptionMs": 1697.2,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 16,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4061.1,
+      "finalCaptionMs": 1673.8,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 17,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4203.4,
+      "finalCaptionMs": 1736.9,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 18,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4024.8,
+      "finalCaptionMs": 1665.2,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 19,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4052.6,
+      "finalCaptionMs": 1642.9,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 20,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 4215.7,
+      "finalCaptionMs": 1804.1,
+      "asrRequests": 5,
+      "cleanupPassed": true
+    }
+  ],
+  "runner": {
+    "hearLensCommit": "48b22cb96d97cf3ef176adada60af2b1c3180799",
+    "runnerDirty": false,
+    "requestedModel": "qwen3-asr-1.7b-q8",
+    "requestedPlayedSeconds": 12,
+    "receipts": [
+      {
+        "session": 1,
+        "file": "session-01.json",
+        "sha256": "2356ea002994a9cde28e7b15ad301bba5224616b75b8d35318b9f2f564196541"
+      },
+      {
+        "session": 2,
+        "file": "session-02.json",
+        "sha256": "924ba72b1aebed75709206249d7f99f32a6722eb3acb4003ef72471c830be7ce"
+      },
+      {
+        "session": 3,
+        "file": "session-03.json",
+        "sha256": "9e5c65d69eb2e24d373f19c3f9e2d04019d7660b30a3c8245c5f0eff9a05aab0"
+      },
+      {
+        "session": 4,
+        "file": "session-04.json",
+        "sha256": "46e4d537b25d3a6aac6c4f4ee89c4b0f7c299d674d7de02fdf20b29cc6ef0fa1"
+      },
+      {
+        "session": 5,
+        "file": "session-05.json",
+        "sha256": "37c736fdb12b7e950a6084d547dcfbdc3defa32d0375f0cdc18c8ffc3baa6114"
+      },
+      {
+        "session": 6,
+        "file": "session-06.json",
+        "sha256": "03a0c2facf4fc017afdaffc402e132b0dbb5df4f3b2f4058c43831a93e4a4a21"
+      },
+      {
+        "session": 7,
+        "file": "session-07.json",
+        "sha256": "f45949b18dba983ac505e1402289b8a369057e1b5e3a21b6d3a5018a6f7c7084"
+      },
+      {
+        "session": 8,
+        "file": "session-08.json",
+        "sha256": "36d01577f14b27c6ce0e32a8add44f81f8cae34cb9d40410061037472198af1c"
+      },
+      {
+        "session": 9,
+        "file": "session-09.json",
+        "sha256": "5e5ee75eca0d3f3a60543fa61bb7203cc72a31ee5a21e0f2165b2edb75002f84"
+      },
+      {
+        "session": 10,
+        "file": "session-10.json",
+        "sha256": "3abaf5fefd52ba4ce39f5dfee775a9553ec65fd28d5a575c5ba7e06c33f82065"
+      },
+      {
+        "session": 11,
+        "file": "session-11.json",
+        "sha256": "8750a64c0826ea34e52bbbeaf571e0e1cc551f74301279ce3d988ebef9a82c86"
+      },
+      {
+        "session": 12,
+        "file": "session-12.json",
+        "sha256": "501480cead3940f86bc25e824ec89dcac8d3c9eebe4188467876aba5124409f6"
+      },
+      {
+        "session": 13,
+        "file": "session-13.json",
+        "sha256": "8df0ba5aaf236fe2b7fab722d50c6c764526221d689c4fe2d131fac9e18b1c15"
+      },
+      {
+        "session": 14,
+        "file": "session-14.json",
+        "sha256": "f1c80f32a41a8fd58df690ff3fc8fb665a30631c7e1b074e6897b292bb3c5fa0"
+      },
+      {
+        "session": 15,
+        "file": "session-15.json",
+        "sha256": "ba01e436fe56b62d8a377f07710ecb6c62c9abf01da639f2ba25292dc5f59d22"
+      },
+      {
+        "session": 16,
+        "file": "session-16.json",
+        "sha256": "e83d479c588b422240901bf4d08587adb921cf41d2550b44d3410995037c67fe"
+      },
+      {
+        "session": 17,
+        "file": "session-17.json",
+        "sha256": "10327ca77e8918e8538d4becccafc0bbc26c91a474e7a4f9d7ae9aff6c0c4ad3"
+      },
+      {
+        "session": 18,
+        "file": "session-18.json",
+        "sha256": "3b8e63d2443da9d4d633daad104447d23161ff10c91bf593bce646d6c963636f"
+      },
+      {
+        "session": 19,
+        "file": "session-19.json",
+        "sha256": "f6aa3428fe361893e3b6abd9e59fc46e13d69850a5ce4c4ed2f222898423b3d4"
+      },
+      {
+        "session": 20,
+        "file": "session-20.json",
+        "sha256": "4f7c987fb5bce1c61b866d3a84c386c85ba786821269913228a002c166778f80"
+      }
+    ]
+  }
+}

@@ -33,3 +33,4 @@ jobs:
       - run: python tools/asr-lab/benchmark.py --self-test
       - run: python tools/asr-lab/benchmark_edison_api.py --self-test
       - run: python tools/asr-lab/benchmark_nemotron_capi.py --self-test
+      - run: node --test tools/asr-lab/fixture-activity.test.mjs tools/asr-lab/repeat-live-acceptance.test.mjs
