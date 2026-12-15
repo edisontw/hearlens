@@ -114,6 +114,9 @@ function startEdisonTelemetry(samples, intervalMs = 500) {
 }
 
 async function readWebFile(pathname) {
+  if (pathname === "/__acceptance/fixture-activity.mjs") {
+    return { path: resolve(REPO_ROOT, "tools/asr-lab/fixture-activity.mjs"), type: "text/javascript; charset=utf-8" };
+  }
   if (pathname === FIXTURE_URL) return { path: FIXTURE_PATH, type: "audio/wav" };
   const decoded = decodeURIComponent(pathname);
   const candidate = resolve(WEB_ROOT, `.${decoded}`);
@@ -215,6 +218,12 @@ async function main() {
           const response = await fetch(fixtureUrl, { cache: "no-store" });
           if (!response.ok) throw new Error("Cannot load the HearLens acceptance WAV fixture");
           const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+          const { detectFixtureActivity } = await import("/__acceptance/fixture-activity.mjs");
+          window.__fixtureActivity = detectFixtureActivity(
+            Array.from({ length: audioBuffer.numberOfChannels }, (_, index) => audioBuffer.getChannelData(index)),
+            audioBuffer.sampleRate,
+            { maximumSeconds: fixturePlaySeconds },
+          );
           const source = audioContext.createBufferSource();
           const destination = audioContext.createMediaStreamDestination();
           const inputScale = audioContext.createGain();
@@ -229,8 +238,9 @@ async function main() {
             window.setTimeout(() => {
               // Leave a small tail so the runner can stop cleanly before the
               // virtual microphone track itself ends.
+              const playbackStartedAt = performance.now();
               source.start(0, 0, Math.min(audioBuffer.duration, fixturePlaySeconds + 5));
-              window.__fixturePlaybackStartedAt = performance.now();
+              window.__fixturePlaybackStartedAt = playbackStartedAt;
               window.__fixturePlaybackStarted = true;
             }, 750);
           }
@@ -298,9 +308,11 @@ async function main() {
         window.__captionChanges += 1;
         const at = performance.now();
         window.__captionMutationAt.push(at);
-        const waiting = window.__edisonTranscriptions.find(item => item.responseBodyAt && !item.captionRenderMs);
+        const waiting = window.__edisonTranscriptions.find(item =>
+          Number.isFinite(item.responseBodyAt) && !Number.isFinite(item.captionRenderAt));
         if (waiting) {
           waiting.captionRenderMs = Math.max(0, at - waiting.responseBodyAt);
+          waiting.captionRenderAt = at;
           window.__captionRenderSamples.push(waiting.captionRenderMs);
         }
       })
@@ -361,6 +373,7 @@ async function main() {
       fixtureDurationSeconds: window.__fixtureDurationSeconds,
       sourceEndedEvent: window.__fixtureSourceEnded,
       playbackStartedAt: window.__fixturePlaybackStartedAt,
+      fixtureActivity: window.__fixtureActivity,
       statusChanges: window.__statusChanges,
       captionRenderSamples: window.__captionRenderSamples,
       requests: window.__edisonTranscriptions,
@@ -387,6 +400,12 @@ async function main() {
     assert.ok(uiResults.caption.trim() && !uiResults.caption.includes("字幕會顯示在這裡"),
       "the real provider response must update the caption text");
     assert.ok(uiResults.requests.length > 0, "VAD must submit at least one fixture segment");
+    assert.ok(uiResults.fixtureActivity?.detected,
+      "the played fixture must contain a sustained RMS activity run under the predeclared detector");
+    const captionRenderedRequests = uiResults.requests.filter(item =>
+      item.status === 200 && Number.isFinite(item.captionRenderAt));
+    assert.ok(captionRenderedRequests.length > 0,
+      "at least one successful Edison response must be linked to a caption DOM update");
 
     const firstError = uiResults.statusChanges.find(item => item.state === "error");
     const backlogGuardAfterSeconds = firstError && uiResults.playbackStartedAt !== null
@@ -472,6 +491,24 @@ async function main() {
     }
     const summarize = values => ({ count: values.length, median: percentile(values, 0.5),
       p95: percentile(values, 0.95), max: percentile(values, 1) });
+    const fixtureActivityStartAt = uiResults.playbackStartedAt +
+      uiResults.fixtureActivity.firstActiveStartSeconds * 1000;
+    const fixtureActivityEndAt = uiResults.playbackStartedAt +
+      uiResults.fixtureActivity.lastActiveEndSeconds * 1000;
+    const firstCaptionAt = Math.min(...captionRenderedRequests.map(item => item.captionRenderAt));
+    const finalCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
+    const e2eLatency = {
+      measurementValid: uiResults.statusState === "idle" && uiResults.pendingDepthAfterStop === 0 &&
+        Number.isFinite(fixtureActivityStartAt) && Number.isFinite(fixtureActivityEndAt),
+      method: "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
+      fixtureActivityToFirstCaptionMs: Number((firstCaptionAt - fixtureActivityStartAt).toFixed(1)),
+      lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAt - fixtureActivityEndAt).toFixed(1)),
+      firstCaptionFromSuccessfulResponseCount: captionRenderedRequests.length,
+      activityStartSeconds: uiResults.fixtureActivity.firstActiveStartSeconds,
+      activityEndSeconds: uiResults.fixtureActivity.lastActiveEndSeconds,
+      statusAfterStop: uiResults.statusState,
+      pendingSegmentsAfterStop: uiResults.pendingDepthAfterStop,
+    };
     const gpuUtilizationSamples = telemetrySamples.map(item => item.gpuUtilizationPct)
       .filter(Number.isFinite);
     const modelColdLoads = uiResults.requests.filter(item => item.modelCacheHit === false).length;
@@ -491,7 +528,8 @@ async function main() {
       explicitProvider: uiResults.provider,
       fixture: { id: FIXTURE_PATH.split(/[\\/]/).at(-1), sha256: fixtureSha256,
         sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
-        inputAmplitudeScale: INPUT_SCALE },
+        inputAmplitudeScale: INPUT_SCALE, activity: uiResults.fixtureActivity },
+      e2eLatency,
       vadSegments: uiResults.requests.length,
       transcriptCharacters: uiResults.caption.length,
       vadInput: {
