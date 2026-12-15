@@ -21,6 +21,15 @@ ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK = ROOT / "testdata/benchmark/zh-tw-regression-v2.json"
 
 
+def prompt_metadata(prompt):
+    """Describe a decode prompt without persisting hotwords or user text."""
+    value = prompt or ""
+    return {
+        "initial_prompt_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value else None,
+        "initial_prompt_characters": len(value),
+    }
+
+
 def load_fixture(definition):
     spec = json.loads(definition.read_text(encoding="utf-8"))
     wav = ROOT / spec["audioFile"]
@@ -231,7 +240,7 @@ def main():
         "device_index": args.device_index, "compute_type": args.compute_type,
         "beam_size": args.beam_size, "vad": args.vad,
         "cpu_threads": args.cpu_threads if args.device == "cpu" else None,
-        "initial_prompt": args.initial_prompt,
+        **prompt_metadata(args.initial_prompt),
         "condition_on_previous_text": args.condition_on_previous_text,
         "ffmpeg_decode_s": decode_s, "model_load_s": load_s,
         "platform": f"{platform.system()} {platform.release()}",
@@ -274,6 +283,13 @@ class SelfTest(unittest.TestCase):
         self.assertNotIn("normalizedReference", clean["cer"])
         self.assertNotIn("matchedVariant", clean["keyFields"]["fields"][0])
         self.assertEqual(clean["cer"]["value"], 0.1)
+
+    def test_prompt_metadata_does_not_persist_prompt_content(self):
+        prompt = "private hotword"
+        metadata = prompt_metadata(prompt)
+        self.assertNotIn(prompt, json.dumps(metadata))
+        self.assertEqual(metadata["initial_prompt_characters"], len(prompt))
+        self.assertEqual(metadata["initial_prompt_sha256"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
 
     def test_runtime_dll_directory_is_registered_before_cuda_import(self):
         from unittest.mock import patch

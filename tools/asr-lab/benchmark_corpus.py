@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from benchmark import activate_runtime_dll_dirs, model_artifact_info
+from benchmark import activate_runtime_dll_dirs, model_artifact_info, prompt_metadata
 from gpu_telemetry import GpuSampler
 DATASET_ID = "cmxnw5rzt00cr07o0rizo84x3"
 RELEASE = "cv-corpus-28.0-2026-12-04"
@@ -188,7 +188,7 @@ def run(args):
             "requested_compute_type": args.compute_type, "actual_compute_type": compute,
             "beam_size": args.beam_size, "vad": args.vad, "language": args.language,
             "condition_on_previous_text": args.condition_on_previous_text,
-            "initial_prompt": args.initial_prompt,
+            **prompt_metadata(args.initial_prompt),
             "cpu_threads": args.cpu_threads if args.device == "cpu" else None},
         "runtime": {"platform": platform.platform(), "python": platform.python_version(),
             "faster_whisper": importlib.metadata.version("faster-whisper"),
@@ -252,6 +252,12 @@ class SelfTest(unittest.TestCase):
             w=csv.writer(f,delimiter=chr(9)); w.writerow(["client_id","path","sentence"]); w.writerow(["x","../outside.mp3","測試"])
         with self.assertRaisesRegex(ValueError,"escapes"): read_split(root,"dev",False)
 
+    def test_prompt_metadata_does_not_persist_prompt_content(self):
+        prompt = "private hotword"
+        metadata = prompt_metadata(prompt)
+        self.assertNotIn(prompt, json.dumps(metadata))
+        self.assertEqual(metadata["initial_prompt_characters"], len(prompt))
+
     def test_nearest_rank_percentile(self):
         self.assertEqual(pct(list(range(1, 101)), .95), 95)
     def test_cer_gate_requires_full_heldout_split(self):
@@ -265,4 +271,3 @@ if __name__ == "__main__":
         args=parse_args(); report=run(args); args.out.parent.mkdir(parents=True,exist_ok=True)
         with args.out.open("x",encoding="utf-8") as f: json.dump(report,f,ensure_ascii=False,indent=2); f.write(chr(10))
         print("Saved sanitized aggregate report:",args.out)
-

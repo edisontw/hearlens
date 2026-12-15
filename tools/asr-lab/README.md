@@ -33,7 +33,7 @@ For an already-installed Edison CrispASR model using Vulkan, set `--expected-dev
 
 Run a separate service instance with the allowlisted `EDISON_ASR_COMPUTE_TYPE=int8_float16` setting for an INT8-FP16 A/B. Stop and restart the isolated service between compute types so the resident worker cannot reuse the previous model. Never send private recordings or a non-loopback URL through this runner. A service/API full-file response is still NOT a streaming caption-latency measurement.
 
-For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash and run metadata; it drops transcript text before writing.
+For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash, and run metadata; it drops transcript text before writing. Prompt/hotword text stays in memory and is represented only by a SHA-256 and character count in the receipt.
 
 ## Native cache-aware streaming candidate
 
@@ -88,7 +88,7 @@ Measured results and explicit PASS / FAIL / BLOCKED / NOT TESTED states are main
 
 ## Independent Common Voice corpus evaluation
 
-benchmark_corpus.py reads an existing extracted Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) corpus in place. It validates the official train/dev/test TSV layout and confirms speaker IDs do not cross the three partitions in memory. Score dev during tuning and keep test held out. Deterministic limited runs are speaker-balanced. The runner disables model downloads, requires the requested CUDA device and precision to match the loaded model, and writes aggregate CER/latency/RTF/GPU metadata only. It does not copy audio or persist per-utterance text or speaker identifiers. This is read-speech evidence, not spontaneous conversation or older-adult acceptance.
+benchmark_corpus.py reads an existing extracted Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) corpus in place. It validates the official train/dev/test TSV layout and confirms speaker IDs do not cross the three partitions in memory. Score dev during tuning and keep test held out. Deterministic limited runs are speaker-balanced. The runner disables model downloads, requires the requested CUDA device and precision to match the loaded model, and writes aggregate CER/latency/RTF/GPU metadata only. It does not copy audio or persist per-utterance text or speaker identifiers. Prompt/hotword content is used in memory and only its SHA-256 and character count are recorded. This is read-speech evidence, not spontaneous conversation or older-adult acceptance.
 
 Example, after the dataset is already available locally:
 

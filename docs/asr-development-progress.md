@@ -172,13 +172,21 @@ PR #178 remains Draft. Do not merge or change the product default: CER, key-info
 
 ## Round 19 — independent corpus evaluation tooling
 
-**Tooling: PASS; corpus acquisition: BLOCKED; corpus inference: NOT TESTED.**
+**Tooling: PASS; corpus acquisition: BLOCKED by browser access; corpus inference: NOT TESTED.**
 
 - Confirmed the official Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) release is CC0-1.0, 2.96 GB compressed, and intended for ASR. It is read speech, not natural conversation; official metadata reports sparse 60+ age representation.
-- The official download terms require not attempting speaker identification and prohibit re-hosting/re-sharing. The download was not attempted while explicit authorization for that condition is pending. No login, credentials, model download, data extraction, GPU run, or external corpus audio was used.
+- Edison authorized download for ASR evaluation subject to no speaker identification. We will also obey the published no-re-host/re-share and no-voice-cloning restrictions. The official API requires an authenticated Data Collective account and prior website terms acceptance. Computer-use review denied launching Google Chrome, so acquisition is BLOCKED at the account/terms step. No API credential was accessed or created; no archive, extraction, or corpus inference occurred.
 - Added tools/asr-lab/benchmark_corpus.py. It reads the dataset in place, verifies train/dev/test speaker separation in memory, supports deterministic speaker-balanced dev/test samples, disables model downloads, checks actual CUDA device and precision, and writes aggregate-only CER/latency/RTF/GPU receipts without sample text, clip paths, or speaker IDs. A full test split is the only mode that can mark the 15% read-speech CER gate; dev and sampled test runs remain NOT EVALUATED.
-- Added 7 offline self-tests and wired them into ASR Lab CI. Local ASR Lab Python self-tests: 26/26 PASS; focused Node checks: 8/8 PASS; full HearLens regression: 396/396 PASS; py_compile and git diff --check: PASS. GitHub exact-head checks for this candidate: NOT RUN.
-- Changed files: tools/asr-lab/benchmark_corpus.py, tools/asr-lab/README.md, .github/workflows/asr-lab.yml. No product code, formal Edison checkout, dataset, model, or service was changed.
+- Added 7 offline corpus self-tests and wired them into ASR Lab CI. Original combined PR branch validation: Python self-tests 26/26, focused Node 8/8, full HearLens 396/396 PASS. Isolated tools-only candidate validation: Python self-tests 24/24, full HearLens 391/391, py_compile PASS. Prompt/hotword content is now represented only by SHA-256 and character count; self-tests verify raw prompt content is absent. GitHub exact-head checks for this candidate: NOT RUN.
+- The isolated codex/asr-lab-tools-20261215 branch contains 14 benchmark/test/evidence commits cherry-picked from the active ASR work, excluding the two product behavior commits and their transient-contract fixture update, plus a privacy hardening commit. Implementation includes the ASR Lab workflow, CPU/CUDA benchmarkers, GPU telemetry, browser scorer, and independent corpus runner; sanitized receipts remain under docs/asr-development-results/. No other checkout or worktree was changed.
 - New CPU/GPU CER, latency, RTF, and VRAM: NOT TESTED because no corpus inference was run.
 
-Next: resolve the dataset download condition, then run a speaker-balanced dev sample on existing Turbo FP16 CUDA and the matching CPU/API baselines. Freeze settings before scoring the complete test split. Keep Common Voice read-speech metrics separate from spontaneous/elderly and synthetic speech. No Edison service deployment or formal-service change is needed.
+Next: complete the official Data Collective sign-in and dataset terms step through an approved path, then run a speaker-balanced dev sample on the existing Turbo FP16 CUDA environment and matched CPU/API baselines. Freeze settings before scoring the complete test split. Keep Common Voice read-speech metrics separate from spontaneous/elderly and synthetic speech. No Edison service deployment or formal-service change is needed.
+
+
+## Branch reconciliation — 2026-12-15
+
+- HearLens `main` is clean at `0dea442`, matching `origin/main`. Edison AI Service checkout is clean on `codex/edison-local-asr`; no service files were changed.
+- PR #172 and PR #156 are merged. PR #178 exact-head CI, ASR Lab, Chromium E2E and Android AAudio checks all pass (4/4), but product CER and first-caption gates fail; keep it Draft. PR #150 remains Draft because Breeze-ASR weights were not installed or tested.
+- The new tools-only branch is based on `main`; transient caption product changes are excluded so ASR Lab tooling can be reviewed independently. Existing experiment worktrees remain clean and preserved.
+- Merge status for this branch: NOT MERGED; local verification PASS; exact-head GitHub checks NOT RUN.
