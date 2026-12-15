@@ -1,0 +1,98 @@
+{
+  "schema": "hearlens-asr-development-round-v1",
+  "round": 17,
+  "date": "2026-12-15",
+  "status": "FAIL_ACCEPTANCE",
+  "objective": "Matched offline beam-size A/B under Edison worker decoding settings.",
+  "fixture": {
+    "source_id": "zh-tw-regression-v2",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "duration_s": 45.553958,
+    "recording_origin": "undocumented; one regression fixture only"
+  },
+  "runtime": {
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "vram_total_mib": 12288,
+    "vram_start_used_mib": 672,
+    "vram_sampled_peak_used_mib": 3087,
+    "device_verified": "cuda",
+    "compute_type": "float16",
+    "faster_whisper": "1.2.1",
+    "ctranslate2": "4.6.2",
+    "model": "large-v3-turbo",
+    "model_artifact_sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+  },
+  "matched_decode_settings": {
+    "language": "zh",
+    "vad_filter": true,
+    "condition_on_previous_text": false,
+    "initial_prompt": "Edison fixed Taiwan Traditional Chinese prompt; literal omitted",
+    "changed_parameter": "beam_size",
+    "requests_per_mode": 4,
+    "warm_samples_per_mode": 3,
+    "warm_summary": "maximum of three samples; not a stable population P95"
+  },
+  "results": {
+    "beam_1": {
+      "runner_commit": "55b6820ff7f28b55c8bee00043dde38b0efe00da",
+      "runner_dirty": false,
+      "model_load_s": 1.3703,
+      "first_inference_s": 1.4270,
+      "first_full_file_segment_yield_s": 0.9877,
+      "warm_rtf_samples": [0.022424, 0.022467, 0.022463],
+      "warm_rtf_max_n3": 0.022467,
+      "cer": {"edits": 42, "reference_characters": 188, "value": 0.223404},
+      "key_information": {"matched": 6, "total": 6, "accuracy": 1.0},
+      "utterance_coverage": {"matched": 5, "total": 9, "accuracy": 0.5556},
+      "gpu_utilization_sampled_avg_pct": 52.4,
+      "gpu_utilization_sampled_max_pct": 96,
+      "raw_report_sha256": "8d31014a2478d81952700d279666715949d63bfbe742eb82a5e5e57a2948d051"
+    },
+    "beam_5_baseline": {
+      "runner_commit": "5230681e91194d5598c8fdc604675731c467b18d",
+      "runner_dirty": false,
+      "model_load_s": 1.3439,
+      "first_inference_s": 1.6282,
+      "first_full_file_segment_yield_s": 1.0980,
+      "warm_rtf_samples": [0.027575, 0.027555, 0.027459],
+      "warm_rtf_max_n3": 0.027575,
+      "cer": {"edits": 42, "reference_characters": 188, "value": 0.223404},
+      "key_information": {"matched": 6, "total": 6, "accuracy": 1.0},
+      "utterance_coverage": {"matched": 5, "total": 9, "accuracy": 0.5556},
+      "source_receipt_sha256": "b1595f6c1295da20b843ee4648ec1a2cc78e9cf3100332313a24c468ff9a5782"
+    },
+    "beam_10": {
+      "runner_commit": "55b6820ff7f28b55c8bee00043dde38b0efe00da",
+      "runner_dirty": false,
+      "model_load_s": 1.3826,
+      "first_inference_s": 2.6231,
+      "first_full_file_segment_yield_s": 1.6688,
+      "warm_rtf_samples": [0.050557, 0.050430, 0.049914],
+      "warm_rtf_max_n3": 0.050557,
+      "cer": {"edits": 42, "reference_characters": 188, "value": 0.223404},
+      "key_information": {"matched": 6, "total": 6, "accuracy": 1.0},
+      "utterance_coverage": {"matched": 5, "total": 9, "accuracy": 0.5556},
+      "gpu_utilization_sampled_avg_pct": 61.0,
+      "gpu_utilization_sampled_max_pct": 100,
+      "raw_report_sha256": "59517b473853bb2845f6ff926ff0249f7e93836775f5c3a77595f69370826bfe"
+    }
+  },
+  "gates": {
+    "raw_cer_lte_0_15": "FAIL",
+    "key_information_gte_0_95": "PASS_ON_THIS_FIXTURE",
+    "warm_rtf_lt_0_5": "PASS",
+    "live_first_caption_latency_p95": "NOT_TESTED_BY_OFFLINE_RUN",
+    "live_final_caption_latency_p95": "NOT_TESTED_BY_OFFLINE_RUN",
+    "independent_held_out_audio": "NOT_TESTED"
+  },
+  "interpretation": [
+    "All three settings produced the same score on this fixture. Beam 1 reduced maximum-of-three warm RTF by 18.5% versus beam 5; beam 10 increased it by 83.3% versus beam 5 without a score improvement.",
+    "The first-segment-yield metric comes from full-file offline decoding and is not live caption latency.",
+    "This comparison does not establish accuracy or streaming behavior on held-out or human speech. Keep the CER acceptance gate FAIL and the product default unchanged."
+  ],
+  "privacy": {
+    "raw_reports_stored_outside_repository": true,
+    "repository_receipt_contains_transcript_or_reference_text": false,
+    "api_upload_or_task_created": false
+  }
+}
