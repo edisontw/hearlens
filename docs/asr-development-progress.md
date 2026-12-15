@@ -2,7 +2,7 @@
 
 Updated: 2026-12-15 (Asia/Taipei)
 Active HearLens branch: codex/asr-live-partials-20261215
-Current branch head before this evidence update: 5230681e91194d5598c8fdc604675731c467b18d
+Current branch head before this evidence update: 6646f948b4b6008e78671f7200fc58cecb0a1574
 Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6f7b62d697455dd87a608ca540519e83eaffb5
 
 ## Branch and merge status
@@ -16,7 +16,7 @@ Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6
 - PASS — The Edison main worktree and formal service were left unchanged. No other worktree was overwritten.
 - PASS (limited scope) — MeetFlow synthetic loopback import API/database assertions passed; the initial cleanup receipt remains FAIL and a later observation is supplemental PASS. UI, real audio/ASR, canonical transcript, and minutes are NOT TESTED. The runner fix remains a candidate tree/patch only; no MeetFlow commit was created because Git author identity was unavailable. The existing MeetFlow worktree with unrelated local changes was left untouched.
 
-Current exact-head checks at HearLens commit 5230681: 4/4 GitHub workflow runs completed successfully (CI, ASR lab offline contract, Web UI Chromium E2E, Android callback research). The Round 16 evidence commit will trigger a new exact-head run.
+Current exact-head checks at HearLens commit 6646f94: CI, ASR lab offline contract, and Web UI Chromium E2E are PASS; Android callback research was still IN_PROGRESS at last check. This corpus-runner change has not yet triggered exact-head CI.
 
 ## Round status
 
@@ -25,7 +25,7 @@ Current exact-head checks at HearLens commit 5230681: 4/4 GitHub workflow runs c
 | 1. GPU and environment | PASS | Round 16 Faster-Whisper CUDA was verified on RTX 3060; matched Turbo FP16 peak 3,087 MiB. Round 15 also exercised the real Edison GPU worker. |
 | 2. Accuracy and model comparison | FAIL | Matched Round 16 Turbo FP16 CER 22.34%, key fields 6/6, utterance coverage 5/9. CER target remains unmet; current Edison CPU API route is NOT TESTED. |
 | 3. Native streaming model evaluation | FAIL | Existing Nemotron CUDA C API run: compute RTF P95 0.237 and first partial P95 537 ms, but CER 40.43%, key fields 3/6, coverage 0/9; fallback counter is NOT INSTRUMENTED. |
-| 4. Expanded independent corpus | NOT TESTED | No independent licensed human-speech development/test split was run. Fixture recording provenance is undocumented. |
+| 4. Expanded independent corpus | BLOCKED / NOT TESTED | Offline runner and CI self-tests are added; Common Voice data were not downloaded or run. Official download conditions require authorization. The fixed fixture still has undocumented provenance. |
 | 5. Real-time optimization | FAIL | 2.0s completed without backlog and warm RTF measured 0.1741, but first caption was 5.52s and CER was 40.43%; no text-bearing partial preview was emitted. Keep product default at 2.5s. |
 | 6. Edison service integration | PASS | Round 15 used the isolated real service; 23/23 transient calls were deleted and returned 404 on lookup. Multi-user and 60-minute behavior remain untested. |
 | 7. HearLens browser E2E | PASS | Round 15 full-fixture Chromium virtual-microphone flow, stop-to-idle, 390px caption layout, and disconnected-endpoint fail-closed checks passed. Reconnect and long-run tests remain untested. |
@@ -168,3 +168,17 @@ PR #178 remains Draft. Do not merge or change the product default: CER, key-info
 - Nemotron’s native streaming runtime is real and fast enough on compute RTF, but its fixed-fixture quality fails; investigate Mandarin locale/prompt handling and its uninstrumented fallback state before another model run.
 - Continue reconnect, concurrency/backpressure, 60-minute soak, and full browser integration checks. Keep the independent HearLens MeetingFlow import UI/audio/ASR checks NOT TESTED.
 - No paid API, service deployment, public port, formal service change, or assistive audio-path change occurred. Edison intervention required: none.
+
+
+## Round 19 — independent corpus evaluation tooling
+
+**Tooling: PASS; corpus acquisition: BLOCKED; corpus inference: NOT TESTED.**
+
+- Confirmed the official Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) release is CC0-1.0, 2.96 GB compressed, and intended for ASR. It is read speech, not natural conversation; official metadata reports sparse 60+ age representation.
+- The official download terms require not attempting speaker identification and prohibit re-hosting/re-sharing. The download was not attempted while explicit authorization for that condition is pending. No login, credentials, model download, data extraction, GPU run, or external corpus audio was used.
+- Added tools/asr-lab/benchmark_corpus.py. It reads the dataset in place, verifies train/dev/test speaker separation in memory, supports deterministic speaker-balanced dev/test samples, disables model downloads, checks actual CUDA device and precision, and writes aggregate-only CER/latency/RTF/GPU receipts without sample text, clip paths, or speaker IDs. A full test split is the only mode that can mark the 15% read-speech CER gate; dev and sampled test runs remain NOT EVALUATED.
+- Added 7 offline self-tests and wired them into ASR Lab CI. Local ASR Lab Python self-tests: 26/26 PASS; focused Node checks: 8/8 PASS; full HearLens regression: 396/396 PASS; py_compile and git diff --check: PASS. GitHub exact-head checks for this candidate: NOT RUN.
+- Changed files: tools/asr-lab/benchmark_corpus.py, tools/asr-lab/README.md, .github/workflows/asr-lab.yml. No product code, formal Edison checkout, dataset, model, or service was changed.
+- New CPU/GPU CER, latency, RTF, and VRAM: NOT TESTED because no corpus inference was run.
+
+Next: resolve the dataset download condition, then run a speaker-balanced dev sample on existing Turbo FP16 CUDA and the matching CPU/API baselines. Freeze settings before scoring the complete test split. Keep Common Voice read-speech metrics separate from spontaneous/elderly and synthetic speech. No Edison service deployment or formal-service change is needed.
