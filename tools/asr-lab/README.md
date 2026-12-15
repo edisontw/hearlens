@@ -81,6 +81,21 @@ The live acceptance receipt reports `edisonApi.warmWorkerRtf` from successful AP
 
 ## CI and security
 
-Run both Python self-tests with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
+Run all four Python ASR Lab self-tests and the focused Node checks with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
 
 Measured results and explicit PASS / FAIL / BLOCKED / NOT TESTED states are maintained in [the ASR development log](../../docs/ASR_DEVELOPMENT_LOG.md).
+
+
+## Independent Common Voice corpus evaluation
+
+benchmark_corpus.py reads an existing extracted Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) corpus in place. It validates the official train/dev/test TSV layout and confirms speaker IDs do not cross the three partitions in memory. Score dev during tuning and keep test held out. Deterministic limited runs are speaker-balanced. The runner disables model downloads, requires the requested CUDA device and precision to match the loaded model, and writes aggregate CER/latency/RTF/GPU metadata only. It does not copy audio or persist per-utterance text or speaker identifiers. This is read-speech evidence, not spontaneous conversation or older-adult acceptance.
+
+Example, after the dataset is already available locally:
+
+    python tools/asr-lab/benchmark_corpus.py --dataset-root "D:\AIData\datasets\common-voice\cv-corpus-28.0-2026-12-04\zh-TW" --split dev --model "D:\AI\Models\faster-whisper-large-v3-turbo" --device cuda --compute-type float16 --beam-size 5 --no-condition-on-previous-text --limit 256 --out "D:\AIData\benchmarks\hearlens-asr\cv28-dev-turbo-fp16.json"
+
+Run the independent held-out split only after development choices are frozen:
+
+    python tools/asr-lab/benchmark_corpus.py --dataset-root "D:\AIData\datasets\common-voice\cv-corpus-28.0-2026-12-04\zh-TW" --split test --model "D:\AI\Models\faster-whisper-large-v3-turbo" --device cuda --compute-type float16 --beam-size 5 --no-condition-on-previous-text --out "D:\AIData\benchmarks\hearlens-asr\cv28-test-turbo-fp16.json"
+
+Keep the archive and extracted clips outside Git and follow the dataset's published use restrictions. Only publish sanitized aggregate receipts.
