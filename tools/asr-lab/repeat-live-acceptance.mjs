@@ -40,6 +40,8 @@ function summary(values) {
 export function aggregateReports(reports, warmupRuns = 1) {
   const scored = reports.slice(warmupRuns).filter(report => report?.e2eLatency?.measurementValid === true);
   const first = scored.map(report => report.e2eLatency.fixtureActivityToFirstCaptionMs);
+  const firstPartial = scored.map(report => report.e2eLatency.fixtureActivityToFirstPartialPreviewMs)
+    .filter(Number.isFinite);
   const final = scored.map(report => report.e2eLatency.lastFixtureActivityToFinalCaptionMs);
   const allValid = reports.filter(report => report?.e2eLatency?.measurementValid === true);
   const toGate = (measurement, limitMs) => {
@@ -70,6 +72,7 @@ export function aggregateReports(reports, warmupRuns = 1) {
     },
     metrics: {
       fixtureActivityToFirstCaptionMs: firstSummary,
+      fixtureActivityToFirstPartialPreviewMs: summary(firstPartial),
       lastFixtureActivityToFinalCaptionMs: finalSummary,
     },
     modelCacheObservability: {
@@ -79,6 +82,7 @@ export function aggregateReports(reports, warmupRuns = 1) {
     },
     provisionalComparisons: {
       firstCaption: toGate(firstSummary, 1500),
+      firstPartialPreview: toGate(summary(firstPartial), 1500),
       finalCaption: toGate(finalSummary, 2500),
     },
     sessionOutcomes: reports.map((report, index) => ({
@@ -86,8 +90,11 @@ export function aggregateReports(reports, warmupRuns = 1) {
       warmupExcluded: index < warmupRuns,
       measurementValid: report?.e2eLatency?.measurementValid === true,
       firstCaptionMs: report?.e2eLatency?.fixtureActivityToFirstCaptionMs ?? null,
+      firstPartialPreviewMs: report?.e2eLatency?.fixtureActivityToFirstPartialPreviewMs ?? null,
       finalCaptionMs: report?.e2eLatency?.lastFixtureActivityToFinalCaptionMs ?? null,
       asrRequests: report?.audioCoverage?.asrRequests ?? null,
+      partialPreviews: report?.audioCoverage?.partialPreviewsWithText ?? null,
+      finalSegments: report?.audioCoverage?.finalSegments ?? null,
       cleanupPassed: report?.cleanup?.allDeleted === true,
     })),
   };

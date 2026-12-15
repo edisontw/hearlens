@@ -1,11 +1,12 @@
-import { captureAudioConstraints } from "./capture-profile.mjs?v=20261129-edison-input-vad1";
-import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
+import { captureAudioConstraints } from "./capture-profile.mjs?v=20261215-edison-partial-preview1";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261215-edison-partial-preview1";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;
 const MAX_SEGMENT_SECONDS = 2.5;
 const MAX_SEGMENT_SAMPLES = Math.round(MAX_SEGMENT_SECONDS * SAMPLE_RATE);
 const SILENCE_HANGOVER_SAMPLES = Math.round(0.45 * SAMPLE_RATE);
+const PARTIAL_PREVIEW_SPEECH_SAMPLES = Math.round(1.28 * SAMPLE_RATE);
 const PRE_ROLL_SAMPLES = Math.round(0.2 * SAMPLE_RATE);
 const OVERLAP_SAMPLES = Math.round(0.25 * SAMPLE_RATE);
 const MIN_SPEECH_SAMPLES = Math.round(0.15 * SAMPLE_RATE);
@@ -21,6 +22,7 @@ const PRELOAD_MODELS = new Set([
   "qwen3-asr-1.7b-q8",
   "breeze-asr-26-q5",
 ]);
+const PARTIAL_PREVIEW_MODELS = PRELOAD_MODELS;
 
 function isLoopback(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
@@ -294,6 +296,7 @@ export class EdisonLocalAsrProvider {
     this.currentSamples = 0;
     this.currentSpeechSamples = 0;
     this.silenceSamples = 0;
+    this.partialPreviewAttempted = false;
     this.preRoll = new Float32Array();
     this.overlapPrefix = new Float32Array();
     this.resetTranscriptOverlapOnNextSegment = false;
@@ -348,6 +351,7 @@ export class EdisonLocalAsrProvider {
     this.currentSamples = 0;
     this.currentSpeechSamples = 0;
     this.silenceSamples = 0;
+    this.partialPreviewAttempted = false;
     this.preRoll = new Float32Array();
     this.overlapPrefix = new Float32Array();
     this.resetTranscriptOverlapOnNextSegment = false;
@@ -467,12 +471,16 @@ export class EdisonLocalAsrProvider {
             }
             this.currentSpeechSamples = 0;
             this.silenceSamples = 0;
+            this.partialPreviewAttempted = false;
           }
           this.currentChunks.push(chunk);
           this.currentSamples += chunk.length;
           this.currentSpeechSamples += chunk.length;
           this.silenceSamples = 0;
           this.preRoll = new Float32Array();
+          if (this.currentSpeechSamples >= PARTIAL_PREVIEW_SPEECH_SAMPLES) {
+            this.queuePartialPreview();
+          }
           if (this.currentSpeechSamples >= MAX_SEGMENT_SAMPLES) this.finalizeSegment("max-duration");
         } else if (this.currentChunks.length) {
           this.currentChunks.push(chunk);
@@ -533,6 +541,31 @@ export class EdisonLocalAsrProvider {
     this.debug("capture-ready", `model=${this.model}; mode=vad-segments; segment-max=${MAX_SEGMENT_SECONDS}s; overlap=${OVERLAP_SAMPLES / SAMPLE_RATE}s; sample-rate=${SAMPLE_RATE}`);
   }
 
+  queuePartialPreview() {
+    if (this.partialPreviewAttempted || !this.currentChunks.length) return;
+    this.partialPreviewAttempted = true;
+    if (!PARTIAL_PREVIEW_MODELS.has(this.model)) {
+      this.debug("partial-preview-skipped", "model-not-supported");
+      return;
+    }
+    if (this.pendingSegments.length || this.drainPromise) {
+      this.debug("partial-preview-skipped", "asr-queue-busy");
+      return;
+    }
+    const chunks = [...this.currentChunks];
+    const sampleCount = this.currentSamples;
+    const startSample = Math.max(0, this.totalCaptureSamples - sampleCount);
+    const segment = {
+      chunks,
+      timestamp: this.captureStartedAt + Math.max(0, Math.round(startSample * 1000 / SAMPLE_RATE)),
+      duration: sampleCount / SAMPLE_RATE,
+      kind: "partial-preview",
+    };
+    this.pendingSegments.push(segment);
+    this.debug("partial-preview-queued", `duration=${segment.duration.toFixed(2)}s; pending=${this.pendingSegments.length}`);
+    void this.drainQueue();
+  }
+
   finalizeSegment(reason) {
     if (!this.currentChunks.length) return;
     const chunks = this.currentChunks;
@@ -546,6 +579,7 @@ export class EdisonLocalAsrProvider {
     this.currentSamples = 0;
     this.currentSpeechSamples = 0;
     this.silenceSamples = 0;
+    this.partialPreviewAttempted = false;
     if (reason === "max-duration") this.overlapPrefix = tailSamples(chunks, OVERLAP_SAMPLES);
     else this.overlapPrefix = new Float32Array();
     if (reason === "vad-silence") this.resetTranscriptOverlapOnNextSegment = true;
@@ -650,16 +684,27 @@ export class EdisonLocalAsrProvider {
               return { text: item?.text, start };
             })
             : [{ text: result.text, start: 0 }];
-          for (const item of outputs) {
-            const text = removeTranscriptOverlap(item.text || "", this.lastEmittedText);
-            if (!text) continue;
-            this.lastEmittedText = (this.lastEmittedText + " " + text).slice(-240);
-            this.onFinal({ providerId: this.id, text,
-              timestamp: segment.timestamp + Math.max(0, Math.round(item.start * 1000)), latencyTimestamp: receivedAt });
+          if (segment.kind === "partial-preview") {
+            const preview = removeTranscriptOverlap(result.text || outputs.map(item => item.text || "").join(" "),
+              this.lastEmittedText);
+            if (preview) this.onPartial({ providerId: this.id, text: preview, timestamp: receivedAt });
+            this.debug("partial-preview-complete", `model=${this.model}; text=${preview ? "present" : "empty"}`);
+          } else {
+            let emittedFinal = false;
+            for (const item of outputs) {
+              const text = removeTranscriptOverlap(item.text || "", this.lastEmittedText);
+              if (!text) continue;
+              this.lastEmittedText = (this.lastEmittedText + " " + text).slice(-240);
+              emittedFinal = true;
+              this.onFinal({ providerId: this.id, text,
+                timestamp: segment.timestamp + Math.max(0, Math.round(item.start * 1000)), latencyTimestamp: receivedAt });
+            }
+            if (!emittedFinal) this.onPartial({ providerId: this.id, text: "", timestamp: receivedAt });
           }
           if (this.active) this.publishCaptureStatus();
           else this.onStatus({ providerId: this.id, state: "processing", label: "正在完成本機字幕片段" });
-          this.debug("segment-complete", `model=${this.model}; audio=${Number(result.duration || segment.duration).toFixed(2)}s; pending=${this.pendingSegments.length}`);
+          const segmentKind = segment.kind === "partial-preview" ? "partial-preview" : "final";
+          this.debug("segment-complete", `kind=${segmentKind}; model=${this.model}; audio=${Number(result.duration || segment.duration).toFixed(2)}s; pending=${this.pendingSegments.length}`);
         } catch (error) {
           if (generation !== this.generation || this.fatalError) break;
           const message = error?.name === "AbortError"
@@ -691,6 +736,7 @@ export class EdisonLocalAsrProvider {
     this.audioPipeline = null;
     this.currentChunks = [];
     this.currentSamples = 0;
+    this.onPartial({ providerId: this.id, text: "", timestamp: Date.now() });
     this.requestAbort?.abort();
     await this.releaseCapture();
     this.onError({ providerId: this.id, code, message, fatal });

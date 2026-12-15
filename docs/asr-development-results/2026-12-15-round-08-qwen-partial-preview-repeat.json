@@ -1,0 +1,407 @@
+{
+  "schemaVersion": 1,
+  "evidence": "Repeated real Chromium UI and loopback Edison model inference using a fixed HearLens virtual-microphone WAV fixture",
+  "evaluation": {
+    "sessionCount": 20,
+    "warmupSessionsExcludedFromPercentiles": 1,
+    "scoredSessionCount": 19,
+    "invalidMeasurementSessions": 0,
+    "percentileMethod": "nearest rank: sorted[ceil(p*n)-1]",
+    "fixtureActivityMethod": "20 ms multichannel RMS windows at or above -45 dBFS; sustained runs of at least 80 ms; fixture recording provenance is undocumented"
+  },
+  "metrics": {
+    "fixtureActivityToFirstCaptionMs": {
+      "count": 19,
+      "median": 2824.8,
+      "p95NearestRank": 2949.6,
+      "max": 2949.6
+    },
+    "fixtureActivityToFirstPartialPreviewMs": {
+      "count": 19,
+      "median": 2824.8,
+      "p95NearestRank": 2949.5,
+      "max": 2949.5
+    },
+    "lastFixtureActivityToFinalCaptionMs": {
+      "count": 19,
+      "median": 1866.5,
+      "p95NearestRank": 2156.6,
+      "max": 2156.6
+    }
+  },
+  "modelCacheObservability": {
+    "reportedColdLoads": 0,
+    "reportedWarmRequests": 0,
+    "status": "NOT INSTRUMENTED BY SELECTED ENGINE"
+  },
+  "provisionalComparisons": {
+    "firstCaption": {
+      "status": "FAIL (FIXTURE PROXY)",
+      "thresholdMs": 1500,
+      "p95Ms": 2949.6,
+      "equivalentToSpeechOnsetOrHumanUtteranceEnd": false
+    },
+    "firstPartialPreview": {
+      "status": "FAIL (FIXTURE PROXY)",
+      "thresholdMs": 1500,
+      "p95Ms": 2949.5,
+      "equivalentToSpeechOnsetOrHumanUtteranceEnd": false
+    },
+    "finalCaption": {
+      "status": "PASS (FIXTURE PROXY ONLY)",
+      "thresholdMs": 2500,
+      "p95Ms": 2156.6,
+      "equivalentToSpeechOnsetOrHumanUtteranceEnd": false
+    }
+  },
+  "sessionOutcomes": [
+    {
+      "session": 1,
+      "warmupExcluded": true,
+      "measurementValid": true,
+      "firstCaptionMs": 3340.7,
+      "firstPartialPreviewMs": 3340.7,
+      "finalCaptionMs": 1795,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 2,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2949.6,
+      "firstPartialPreviewMs": 2949.5,
+      "finalCaptionMs": 1962.7,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 3,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2866.5,
+      "firstPartialPreviewMs": 2866.4,
+      "finalCaptionMs": 2156.6,
+      "asrRequests": 7,
+      "partialPreviews": 2,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 4,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2757.4,
+      "firstPartialPreviewMs": 2757.4,
+      "finalCaptionMs": 1682.1,
+      "asrRequests": 7,
+      "partialPreviews": 2,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 5,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2765.3,
+      "firstPartialPreviewMs": 2765.2,
+      "finalCaptionMs": 2000.8,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 6,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2838.2,
+      "firstPartialPreviewMs": 2838.2,
+      "finalCaptionMs": 1916.7,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 7,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2788,
+      "firstPartialPreviewMs": 2788,
+      "finalCaptionMs": 1754,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 8,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2911.6,
+      "firstPartialPreviewMs": 2911.6,
+      "finalCaptionMs": 1990.8,
+      "asrRequests": 7,
+      "partialPreviews": 2,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 9,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2824.8,
+      "firstPartialPreviewMs": 2824.8,
+      "finalCaptionMs": 1927.5,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 10,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2772,
+      "firstPartialPreviewMs": 2772,
+      "finalCaptionMs": 1755.1,
+      "asrRequests": 9,
+      "partialPreviews": 4,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 11,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2821.7,
+      "firstPartialPreviewMs": 2821.7,
+      "finalCaptionMs": 1866.5,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 12,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2824.8,
+      "firstPartialPreviewMs": 2824.7,
+      "finalCaptionMs": 1859.2,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 13,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2804.1,
+      "firstPartialPreviewMs": 2804.1,
+      "finalCaptionMs": 2037.8,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 14,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2768.9,
+      "firstPartialPreviewMs": 2768.9,
+      "finalCaptionMs": 1866.4,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 15,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2734.6,
+      "firstPartialPreviewMs": 2734.6,
+      "finalCaptionMs": 1864,
+      "asrRequests": 9,
+      "partialPreviews": 4,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 16,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2891,
+      "firstPartialPreviewMs": 2891,
+      "finalCaptionMs": 1910.7,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 17,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2870,
+      "firstPartialPreviewMs": 2870,
+      "finalCaptionMs": 2025.1,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 18,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2832,
+      "firstPartialPreviewMs": 2832,
+      "finalCaptionMs": 1864.2,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 19,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2846.3,
+      "firstPartialPreviewMs": 2846.3,
+      "finalCaptionMs": 1714.4,
+      "asrRequests": 7,
+      "partialPreviews": 2,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    },
+    {
+      "session": 20,
+      "warmupExcluded": false,
+      "measurementValid": true,
+      "firstCaptionMs": 2831.1,
+      "firstPartialPreviewMs": 2831,
+      "finalCaptionMs": 1847.4,
+      "asrRequests": 8,
+      "partialPreviews": 3,
+      "finalSegments": 5,
+      "cleanupPassed": true
+    }
+  ],
+  "runner": {
+    "hearLensCommit": "0dea44221af33da667b71802849b17168426b585",
+    "runnerDirty": true,
+    "requestedModel": "qwen3-asr-1.7b-q8",
+    "requestedPlayedSeconds": 12,
+    "receipts": [
+      {
+        "session": 1,
+        "file": "session-01.json",
+        "sha256": "c93f75cd24aebd37dcdb9f0785a9d509d88b287d4083afd3b49971ce859921ef"
+      },
+      {
+        "session": 2,
+        "file": "session-02.json",
+        "sha256": "2f772de93ecf18dc6375a8cc60b1bcea1b19f5e202b8a2fbaa470ad3dd4b83e3"
+      },
+      {
+        "session": 3,
+        "file": "session-03.json",
+        "sha256": "d39c3ad659fe968a22e21e1b20967a7e7cc1863c523e3ede279829adecf1bda8"
+      },
+      {
+        "session": 4,
+        "file": "session-04.json",
+        "sha256": "be816face5c82b666fe7c3c0aa0bda1ff61c2d0dd6f7f49412dd78c05067e930"
+      },
+      {
+        "session": 5,
+        "file": "session-05.json",
+        "sha256": "05a28321704c01ea6a5ccbcedbd08931a7bc7f33af0eff097924d8563f80b271"
+      },
+      {
+        "session": 6,
+        "file": "session-06.json",
+        "sha256": "008501fb9c2326c3b3a38eac41fac3101d22d4c0ba326ec16d9e48f4e2431e3a"
+      },
+      {
+        "session": 7,
+        "file": "session-07.json",
+        "sha256": "36566d1e37ccab5b7e1d836a6903e8b77bde5d822971579f776582c78fcae7bb"
+      },
+      {
+        "session": 8,
+        "file": "session-08.json",
+        "sha256": "4bfe40f206bdaf6cc9d1bb0df780df541806dd4a9fd25e5cdd38c092dc33caa6"
+      },
+      {
+        "session": 9,
+        "file": "session-09.json",
+        "sha256": "aaf9a8646d412602a73d7e556126cb404f354e0c10e7c5f087cf3f286678a9a0"
+      },
+      {
+        "session": 10,
+        "file": "session-10.json",
+        "sha256": "4679d3ac3e5e1ab60537f3d907e7715b592f389a947ad44d5a326b21056d3e1e"
+      },
+      {
+        "session": 11,
+        "file": "session-11.json",
+        "sha256": "5fff027403bd4350a464215099e5c51b41bdda8194973a520d2c21bbf109f52a"
+      },
+      {
+        "session": 12,
+        "file": "session-12.json",
+        "sha256": "8b6a91c7112a0d06c872daf9b0990091280b19e4f556f644bf71daea3bb5d616"
+      },
+      {
+        "session": 13,
+        "file": "session-13.json",
+        "sha256": "9e9b9644d22fbc0bb175aacaf16f80283a1913299943da247ee43915171dfe89"
+      },
+      {
+        "session": 14,
+        "file": "session-14.json",
+        "sha256": "c64d0cc993e5599ea152389e4c1c4b8858e48a12852bb0317316587d08ae2e91"
+      },
+      {
+        "session": 15,
+        "file": "session-15.json",
+        "sha256": "04d52d8bc10bd6e6f212730076af8a275d689f5aad12688dc046aa0444f3556b"
+      },
+      {
+        "session": 16,
+        "file": "session-16.json",
+        "sha256": "ff7a7b76cd3f0c8a339d64fea432cc9f085fd017f69ba08a689fe1eeef8deb5c"
+      },
+      {
+        "session": 17,
+        "file": "session-17.json",
+        "sha256": "90d086ed1ac5e9866aaebc732e677b7712a447b897043596ad7a7fc9f4be7a2a"
+      },
+      {
+        "session": 18,
+        "file": "session-18.json",
+        "sha256": "92607ba169100c1640deb6246571ab0ce95c911f24560dab6f2425f30bb25610"
+      },
+      {
+        "session": 19,
+        "file": "session-19.json",
+        "sha256": "57c86f2967176ed37b24a20da2cdea100c1bc3b4dd259bfd6bc59f4118302491"
+      },
+      {
+        "session": 20,
+        "file": "session-20.json",
+        "sha256": "5de7308f25b28a8c5e4ef2c1c9ea5bb1b99ce69cf4825bf4677c5fbb5c11d89d"
+      }
+    ]
+  }
+}

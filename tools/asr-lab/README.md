@@ -56,13 +56,13 @@ The first stream is reported separately from three warm streams. `compute_rtf` c
 
 ## Repeated browser caption-latency proxy
 
-`../edison-live-acceptance.mjs` now measures the first successful-response caption DOM update and the last such update against sustained activity in the exact fixture frames played through the virtual microphone. The activity anchor uses 20 ms multichannel RMS windows, a fixed -45 dBFS threshold, and an 80 ms minimum run; the browser uses one `performance.now()` clock for audio playback and caption mutations. This is an activity proxy for a digital fixture, not a physical speech-onset, human utterance-end, or microphone/network latency result.
+`../edison-live-acceptance.mjs` measures the first successful-response caption DOM update, the first non-empty provisional preview, and the last final-segment callback against sustained activity in the exact fixture frames played through the virtual microphone. The activity anchor uses 20 ms multichannel RMS windows, a fixed -45 dBFS threshold, and an 80 ms minimum run; the browser uses one `performance.now()` clock. Sanitized receipts distinguish all API inference requests, provisional previews and final VAD segments without retaining transcript text or task IDs. `vadSegments` counts finals only; `apiTranscriptionRequests` includes previews and finals. These are activity proxies for a digital fixture, not physical speech-onset, human utterance-end, or microphone/network latency results.
 
 Use an already-running isolated Edison loopback service, verify it is idle, and write receipts outside the checkout. The repeat runner defaults to 20 sessions and excludes the first session from its P50/P95 summaries as warmup. It stops after three consecutive failed sessions, retains per-session sanitized reports and SHA-256 hashes, and does not save transcript text or task IDs:
 
     node tools/asr-lab/repeat-live-acceptance.mjs --runs 20 --warmup-runs 1 --play-seconds 12 --model qwen3-asr-1.7b-q8 --out-dir "$env:TEMP/hearlens-asr-repeat"
 
-Percentiles use the nearest-rank method, sorted at index ceil(p*n)-1. The 1.5 s first-caption and 2.5 s final-caption thresholds are shown only as provisional fixture-proxy comparisons; they cannot pass the true speech-onset/final-caption acceptance gates. Run the pure helper and aggregate checks without a browser or model using:
+Percentiles use the nearest-rank method, sorted at index ceil(p*n)-1. The 1.5 s first-caption and 2.5 s final-caption thresholds are shown only as provisional fixture-proxy comparisons; they cannot pass the true speech-onset/final-caption acceptance gates. First caption may be provisional for eligible local models; final timing uses the provider's `segment-complete` event after its `onFinal` UI callback. Run the pure helper and aggregate checks without a browser or model using:
 
     node --test tools/asr-lab/fixture-activity.test.mjs tools/asr-lab/repeat-live-acceptance.test.mjs
 

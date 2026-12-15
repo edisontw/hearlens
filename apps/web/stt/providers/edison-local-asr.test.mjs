@@ -9,7 +9,7 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261215-edison-partial-preview1";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
 
 function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {
@@ -398,6 +398,7 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
         segments: [{ start: 0, end: 1.5, text: "本機字幕測試" }] }) };
   };
   const finals = [];
+  const partials = [];
   const statuses = [];
   const debugEvents = [];
   try {
@@ -407,6 +408,7 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
       inputDeviceId: "private-mic-id",
       inputMode: "adaptive",
       captureMode: "raw",
+      onPartial: value => partials.push(value),
       onFinal: value => finals.push(value),
       onStatus: value => statuses.push(value),
       onDebug: value => debugEvents.push(value),
@@ -421,12 +423,13 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
     emit(silence);
     emit(silence);
     await provider.stop();
-    assert.equal(requests.filter(item => item.url.endsWith("/v1/audio/transcriptions")).length, 1);
+    assert.equal(requests.filter(item => item.url.endsWith("/v1/audio/transcriptions")).length, 2);
     assert.equal(requests.filter(item => item.url.endsWith("/api/v1/asr/status")).length, 1);
     assert.deepEqual(requestedConstraints.deviceId, { exact: "private-mic-id" });
     assert.equal(debugEvents.find(item => item.event === "capture-settings")?.detail.includes('"selectedDeviceMatched":true'), true);
     assert.match(debugEvents.find(item => item.event === "input-profile")?.detail || "", /adaptive/);
     assert.equal(requests.filter(item => item.url.includes("/models/") && item.url.endsWith("/load")).length, 0);
+    assert.deepEqual(partials.map(value => value.text), ["本機字幕測試"]);
     assert.equal(finals[0]?.text, "本機字幕測試");
     assert.ok(statuses.some(value => value.state === "processing"));
     assert.ok(statuses.some(value => value.state === "stopped"));
@@ -436,6 +439,128 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
     globalThis.window = previousWindow;
     if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
     else delete globalThis.navigator;
+  }
+});
+
+test("Edison shows one provisional preview before the VAD final without adding it to final output", async () => {
+  const previousWindow = globalThis.window;
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const previousFetch = globalThis.fetch;
+  let processor;
+  const audioBytes = [];
+  class FakeNode { connect() {} disconnect() {} }
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 16_000; this.state = "running"; this.destination = {}; }
+    createMediaStreamSource() { return new FakeNode(); }
+    createScriptProcessor() { processor = new FakeNode(); return processor; }
+    createGain() { return Object.assign(new FakeNode(), { gain: { value: 0 } }); }
+    async resume() {}
+    async close() { this.state = "closed"; }
+  }
+  globalThis.window = { location: { href: "http://localhost:8080/" }, AudioContext: FakeAudioContext,
+    setTimeout, clearTimeout };
+  Object.defineProperty(globalThis, "navigator", { configurable: true,
+    value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } } });
+  globalThis.fetch = async (url, options = {}) => {
+    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/api/v1/asr/status")) return { ok: true,
+      json: async () => ({ status: "available", active_model_id: "qwen3-asr-1.7b-q8" }) };
+    if (url.endsWith("/v1/audio/transcriptions")) {
+      const file = options.body.get("file");
+      audioBytes.push((await file.arrayBuffer()).byteLength);
+      const partial = audioBytes.length === 1;
+      return { ok: true, json: async () => ({ text: partial ? "試聽中的暫時文字" : "完整確認文字",
+        duration: partial ? 1.28 : 2.56, segments: [{ start: 0,
+          text: partial ? "試聽中的暫時文字" : "完整確認文字" }] }) };
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+  const partials = [];
+  const finals = [];
+  const provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765", model: "qwen3-asr-1.7b-q8",
+    onPartial: item => partials.push(item), onFinal: item => finals.push(item) });
+  const voice = speechLikeSamples(4096, 0.25);
+  const silence = new Float32Array(4096);
+  const emit = samples => processor.onaudioprocess({ inputBuffer: { numberOfChannels: 1,
+    getChannelData: () => samples } });
+  try {
+    await provider.start();
+    for (let index = 0; index < 5; index += 1) emit(voice);
+    const previewDrain = provider.drainPromise;
+    assert.ok(previewDrain, "the threshold-crossing preview should enter the ASR queue");
+    await previewDrain;
+    assert.equal(partials.length, 1);
+    assert.equal(partials[0].text, "試聽中的暫時文字");
+    assert.equal(finals.length, 0, "a provisional result must not become a final caption");
+    for (let index = 0; index < 3; index += 1) emit(voice);
+    for (let index = 0; index < 2; index += 1) emit(silence);
+    await provider.stop();
+    assert.deepEqual(finals.map(item => item.text), ["完整確認文字"]);
+    assert.equal(audioBytes.length, 2, "one preview and one VAD final are expected for the utterance");
+    assert.ok(audioBytes[0] < audioBytes[1], "the preview request must use an immutable shorter prefix");
+    assert.equal(provider.pendingSegments.length, 0);
+  } finally {
+    await provider.dispose();
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+  }
+});
+
+test("Edison preview skips CPU-only Whisper and a busy ASR queue", () => {
+  const debugEvents = [];
+  const makeProvider = model => new EdisonLocalAsrProvider({ model,
+    onDebug: event => debugEvents.push(event) });
+  const whisper = makeProvider("whisper-large-v3-turbo");
+  whisper.currentChunks = [new Float32Array(20_480)];
+  whisper.currentSamples = 20_480;
+  whisper.currentSpeechSamples = 20_480;
+  whisper.queuePartialPreview();
+  assert.equal(whisper.pendingSegments.length, 0);
+
+  const busy = makeProvider("qwen3-asr-1.7b-q8");
+  busy.currentChunks = [new Float32Array(20_480)];
+  busy.currentSamples = 20_480;
+  busy.currentSpeechSamples = 20_480;
+  busy.pendingSegments.push({ chunks: [], duration: 0.5, timestamp: 0 });
+  busy.queuePartialPreview();
+  assert.equal(busy.pendingSegments.length, 1, "the preview must not increase an occupied queue");
+  assert.deepEqual(debugEvents.filter(event => event.event === "partial-preview-skipped")
+    .map(event => event.detail), ["model-not-supported", "asr-queue-busy"]);
+});
+
+test("an empty VAD final clears its earlier provisional preview", async () => {
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  globalThis.window = { setTimeout, clearTimeout };
+  let transcriptions = 0;
+  globalThis.fetch = async url => {
+    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/v1/audio/transcriptions")) {
+      transcriptions += 1;
+      return { ok: true, json: async () => transcriptions === 1
+        ? { text: "暫時預覽" }
+        : { text: "", no_speech: true } };
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+  const partials = [];
+  const finals = [];
+  const provider = new EdisonLocalAsrProvider({ model: "qwen3-asr-1.7b-q8",
+    onPartial: item => partials.push(item.text), onFinal: item => finals.push(item.text) });
+  provider.pendingSegments.push(
+    { kind: "partial-preview", chunks: [new Float32Array(20_480)], duration: 1.28, timestamp: 0 },
+    { chunks: [new Float32Array(32_768)], duration: 2.048, timestamp: 0 },
+  );
+  try {
+    await provider.drainQueue();
+    assert.deepEqual(partials, ["暫時預覽", ""], "no-speech final clears the provisional UI text");
+    assert.deepEqual(finals, [], "a provisional result must not survive as a confirmed transcript");
+  } finally {
+    await provider.dispose();
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
   }
 });
 
@@ -535,7 +660,7 @@ test("a repeated phrase after VAD silence is not removed as cross-segment overla
       emit(silence);
       await provider.drainQueue();
     }
-    assert.equal(transcriptionCalls, 2);
+    assert.equal(transcriptionCalls, 2, "short utterances below the preview threshold use one final request each");
     assert.deepEqual(finals, ["yes", "yes"], "a VAD-separated repeated word is new speech, not overlap");
   } finally {
     await provider.dispose();
@@ -573,7 +698,7 @@ test("overlap dedupe remains active across max-duration splits of one utterance"
     }
     if (url.endsWith("/v1/audio/transcriptions")) {
       transcriptionCalls += 1;
-      const text = transcriptionCalls === 1 ? "hello there" : "there again";
+      const text = transcriptionCalls <= 2 ? "hello there" : "there again";
       return { ok: true, json: async () => ({ text, duration: 1, segments: [{ start: 0, end: 1, text }] }) };
     }
     throw new Error(`unexpected request: ${url}`);
@@ -592,7 +717,7 @@ test("overlap dedupe remains active across max-duration splits of one utterance"
     emit(silence);
     emit(silence);
     await provider.drainQueue();
-    assert.equal(transcriptionCalls, 2);
+    assert.equal(transcriptionCalls, 3, "one early preview plus two VAD finals are expected across the duration split");
     assert.deepEqual(finals, ["hello there", "again"], "the intentional 250 ms split overlap is still deduplicated");
   } finally {
     await provider.dispose();

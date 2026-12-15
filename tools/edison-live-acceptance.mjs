@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { classifyProviderEvents } from "./asr-lab/provider-event-metrics.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -282,6 +283,7 @@ async function main() {
       window.__captionRenderSamples = [];
       window.__edisonTranscriptions = [];
       window.__pendingDepthSamples = [];
+      window.__providerEvents = [];
       window.__queuedSegmentAudioSeconds = 0;
       window.__seenPendingLogLines = new Set();
       window.__statusChanges = [];
@@ -290,6 +292,10 @@ async function main() {
         for (const line of (sttLog?.textContent || "").split("\n")) {
           if (window.__seenPendingLogLines.has(line)) continue;
           window.__seenPendingLogLines.add(line);
+          const providerEvent = line.match(/seg\d+ (partial-preview-(?:queued|complete|skipped)|segment-complete)\b(.*)/);
+          if (providerEvent) window.__providerEvents.push({
+            event: providerEvent[1], detail: providerEvent[2], at: performance.now(),
+          });
           const event = line.match(/seg\d+ (segment-queued|segment-submit|segment-complete)\b/);
           const pending = line.match(/pending=(\d+)/);
           if (!event || !pending) continue;
@@ -382,6 +388,7 @@ async function main() {
       playbackStartedAt: window.__fixturePlaybackStartedAt,
       fixtureActivity: window.__fixtureActivity,
       statusChanges: window.__statusChanges,
+      providerEvents: window.__providerEvents,
       captionRenderSamples: window.__captionRenderSamples,
       requests: window.__edisonTranscriptions,
       inputLevels: (document.querySelector("#stt-log")?.textContent || "").split("\n")
@@ -503,7 +510,17 @@ async function main() {
     const fixtureActivityEndAt = uiResults.playbackStartedAt +
       uiResults.fixtureActivity.lastActiveEndSeconds * 1000;
     const firstCaptionAt = Math.min(...captionRenderedRequests.map(item => item.captionRenderAt));
-    const finalCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
+    const lastCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
+    const providerEventMetrics = classifyProviderEvents(uiResults.providerEvents);
+    const partialPreviewEvents = providerEventMetrics.previewsWithText;
+    const finalSegmentEvents = providerEventMetrics.finalSegments;
+    assert.equal(uiResults.requests.length,
+      providerEventMetrics.completedPreviews.length + finalSegmentEvents.length,
+      "every successful ASR response must be classified as preview or final");
+    const firstPartialPreviewAt = partialPreviewEvents.length
+      ? Math.min(...partialPreviewEvents.map(item => item.at)) : null;
+    const lastFinalCaptionAt = finalSegmentEvents.length
+      ? Math.max(...finalSegmentEvents.map(item => item.at)) : lastCaptionAt;
     const firstCaptionRequest = captionRenderedRequests.reduce((first, item) =>
       !first || item.captionRenderAt < first.captionRenderAt ? item : first, null);
     const firstRequestAt = Math.min(...uiResults.requests.map(item => item.requestStartedAtPerf)
@@ -512,10 +529,16 @@ async function main() {
     const firstSegmentSubmitAt = uiResults.pendingDepthSamples.find(item => item.event === "segment-submit")?.at ?? null;
     const e2eLatency = {
       measurementValid: uiResults.statusState === "idle" && uiResults.pendingDepthAfterStop === 0 &&
-        Number.isFinite(fixtureActivityStartAt) && Number.isFinite(fixtureActivityEndAt),
-      method: "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
+        finalSegmentEvents.length > 0 && Number.isFinite(fixtureActivityStartAt) && Number.isFinite(fixtureActivityEndAt),
+      method: "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; first caption is a successful-response DOM update; first preview and final completion use provider debug events emitted immediately after their UI callbacks",
       fixtureActivityToFirstCaptionMs: Number((firstCaptionAt - fixtureActivityStartAt).toFixed(1)),
-      lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAt - fixtureActivityEndAt).toFixed(1)),
+      fixtureActivityToFirstPartialPreviewMs: Number.isFinite(firstPartialPreviewAt)
+        ? Number((firstPartialPreviewAt - fixtureActivityStartAt).toFixed(1)) : null,
+      lastFixtureActivityToFinalCaptionMs: Number((lastFinalCaptionAt - fixtureActivityEndAt).toFixed(1)),
+      finalCaptionMethod: finalSegmentEvents.length
+        ? "last segment-complete provider event after onFinal/UI callbacks" : "last successful-response DOM mutation (fallback)",
+      partialPreviewTextEvents: partialPreviewEvents.length,
+      finalSegmentCompletions: finalSegmentEvents.length,
       fixtureActivityToFirstRequestMs: Number.isFinite(firstRequestAt)
         ? Number((firstRequestAt - fixtureActivityStartAt).toFixed(1)) : null,
       fixtureActivityToFirstSegmentQueuedMs: Number.isFinite(firstSegmentQueuedAt)
@@ -553,7 +576,13 @@ async function main() {
         sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
         inputAmplitudeScale: INPUT_SCALE, activity: uiResults.fixtureActivity },
       e2eLatency,
-      vadSegments: uiResults.requests.length,
+      vadSegments: finalSegmentEvents.length,
+      partialPreviews: {
+        completed: providerEventMetrics.completedPreviews.length,
+        completedWithText: partialPreviewEvents.length,
+        skipped: providerEventMetrics.skippedPreviews.length,
+      },
+      apiTranscriptionRequests: uiResults.requests.length,
       transcriptCharacters: uiResults.caption.length,
       vadInput: {
         samples: uiResults.inputLevels.length,
@@ -603,6 +632,8 @@ async function main() {
       audioCoverage: {
         fixtureSecondsPlayed: PLAY_SECONDS,
         asrRequests: uiResults.requests.length,
+        finalSegments: finalSegmentEvents.length,
+        partialPreviewsWithText: partialPreviewEvents.length,
         successfulResponses: uiResults.requests.filter(item => item.status === 200).length,
         pendingSegmentsAfterStop: uiResults.pendingDepthAfterStop,
         providerDiagnostic: uiResults.diagnostic,
