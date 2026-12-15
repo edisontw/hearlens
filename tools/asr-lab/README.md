@@ -66,6 +66,8 @@ Percentiles use the nearest-rank method, sorted at index ceil(p*n)-1. The 1.5 s 
 
     node --test tools/asr-lab/fixture-activity.test.mjs tools/asr-lab/repeat-live-acceptance.test.mjs
 
+The live browser runner requires an existing Playwright Node package and browser binary; it does not install or download either. If the package is installed outside this checkout, set Node's NODE_PATH to its containing node_modules directory before running. The repeat runner passes that environment to each browser session.
+
 Proposed engineering gates (not measured): warm RTF < 0.5; median CER <= 15% and key-field accuracy >= 95% across an expanded held-out set; first partial P95 <= 1.5 s and final P95 <= 2.5 s after endpoint, in a separately defined paced streaming test. No gate changes after viewing results. No clinical claims. A failed gate triggers investigation, not automatic production promotion.
 
 ## CI and security

@@ -5,9 +5,11 @@ import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const WEB_ROOT = resolve(REPO_ROOT, "apps/web");
