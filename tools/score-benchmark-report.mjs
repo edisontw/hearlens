@@ -113,6 +113,35 @@ export function scoreBenchmarkReport(report, benchmark) {
   };
 }
 
+function scrubVariantScore(section) {
+  if (!section || typeof section !== "object") return null;
+  return {
+    matched: section.matched,
+    total: section.total,
+    accuracy: section.accuracy,
+    ...(section.missedRate === undefined ? {} : { missedRate: section.missedRate }),
+    fields: Array.isArray(section.fields) ? section.fields.map(field => ({
+      id: field.id,
+      label: field.label,
+      matched: field.matched,
+    })) : [],
+  };
+}
+
+export function scrubBenchmarkScore(score) {
+  return {
+    schema: score?.schema ?? null,
+    sourceId: score?.sourceId ?? null,
+    cer: score?.cer ? {
+      edits: score.cer.edits,
+      referenceCharacters: score.cer.referenceCharacters,
+      value: score.cer.value,
+    } : null,
+    keyFields: scrubVariantScore(score?.keyFields),
+    utteranceCoverage: scrubVariantScore(score?.utteranceCoverage),
+  };
+}
+
 function runCli() {
   const [reportPath, benchmarkPath] = process.argv.slice(2);
   if (!reportPath || !benchmarkPath) {
