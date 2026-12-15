@@ -116,6 +116,19 @@ Receipt: [Round 3 compact sanitized result](asr-development-results/2026-12-15-r
 
 Receipt: [Round 16 compact model matrix](asr-development-results/2026-12-15-round-16-model-matrix.json). The pinned [Systran model card](https://huggingface.co/Systran/faster-whisper-large-v3/tree/edaa852ec7e145841d8ffdb056a99866b5f0a478) identifies the CTranslate2 format, multilingual support, and MIT license.
 
+## Round 17 — beam-size A/B on RTX 3060
+
+**CUDA execution: PASS; quality acceptance: FAIL.** All settings scored identically on one offline full-file fixture; this is not a streaming acceptance.
+
+- Same 45.553958 s fixture, Faster-Whisper large-v3-turbo FP16, verified device=cuda, VAD enabled, fixed Taiwan-Chinese prompt, and condition_on_previous_text=false. Only beam_size changed. Each mode used one first inference and three warm repetitions; the beam 5 row is the Round 16 baseline.
+- CER was 22.34% (42/188), key information 6/6, and utterance coverage 5/9 for beam 1, 5, and 10. The CER target remains **FAIL**.
+- Maximum warm RTF over three samples: beam 1 **0.022467**, beam 5 **0.027575**, beam 10 **0.050557**. Beam 1 was 18.5% lower than beam 5; beam 10 was 83.3% higher without a score improvement.
+- Load / first inference / first full-file segment yield: beam 1 **1.370 / 1.427 / 0.988 s**, beam 5 **1.344 / 1.628 / 1.098 s**, beam 10 **1.383 / 2.623 / 1.669 s**. The segment-yield value is from offline full-file inference, not live-caption latency.
+- RTX 3060: 672 MiB used at admission, 3,087 MiB sampled absolute peak, 12,288 MiB total. The runner commit was 55b6820; it was clean and verified CUDA.
+- Raw reports remain outside Git and are anchored by hashes in the compact [Round 17 receipt](asr-development-results/2026-12-15-round-17-beam-ab.json). The receipt contains only model/fixture hashes and aggregate metrics.
+
+The one-fixture result supports testing beam 1 in an isolated live service, but does not establish general accuracy or live caption latency. Keep the product default unchanged and PR #178 Draft; Taiwan-Mandarin CER remains over the 15% gate. Next: run the actual loopback Edison service and browser virtual-audio path with beam 1, verify first/final captions, transient cleanup, and teardown.
+
 ## Acceptance gates
 
 | Gate | Status | Current evidence |
