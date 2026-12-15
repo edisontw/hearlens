@@ -32,10 +32,12 @@
     "repository_head_before_commit": "94886b5a7c4ffa180ee5008476f73fa074d2d705",
     "candidate_tree": "a1dec06ba903370f2c324a1855627d97cc036b90",
     "runner_sha256": "c3b160f93a39c01c580ec512d25f4942267d0c8dfab590486163f8323e5d9990",
-    "local_commit": "48dab56e446400ef7a9351e720ccb8ca65dfb900",
-    "commit_tree": "a1dec06ba903370f2c324a1855627d97cc036b90",
+    "local_commit": null,
+    "commit_tree": null,
     "remote_configured": false,
-    "pushed_or_merged": false
+    "pushed_or_merged": false,
+    "commit_created": false,
+    "commit_status": "NOT CREATED; Git author identity was unavailable"
   },
   "evidence_sha256": {
     "acceptance_receipt_sha256": "eadc9fe28d17ffaac4869f3dca54eb43c0331e83311c1007959c6f4b122ae570",
@@ -45,6 +47,7 @@
   },
   "limitations": [
     "No browser UI, true audio capture, ASR inference, canonical transcript segments, or meeting minutes were validated.",
-    "The initial postflight receipt remains FAIL; the later cleanup observation is supplemental evidence and does not rewrite that result."
+    "The initial postflight receipt remains FAIL; the later cleanup observation is supplemental evidence and does not rewrite that result.",
+    "The reversible runner-fix candidate tree/patch was not committed because Git author identity was unavailable; the existing MeetFlow worktree was left unchanged."
   ]
 }

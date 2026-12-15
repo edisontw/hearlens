@@ -1,0 +1,90 @@
+{
+  "schema": "hearlens-asr-result-v1",
+  "date": "2026-12-15",
+  "round": 3,
+  "candidate": "NVIDIA Nemotron 3.5 ASR Streaming 0.6B",
+  "execution_status": "PASS",
+  "acceptance_status": "FAIL",
+  "fixture": {
+    "source_id": "zh-tw-regression-v2",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "duration_s": 45.554,
+    "origin_status": "UNDOCUMENTED; one controlled fixture, not held-out"
+  },
+  "model": {
+    "repository": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    "revision": "1c8deaecc64b91f034d73e08dd8b64625eb3395d",
+    "format": "GGUF Q8_0",
+    "size_bytes": 741548352,
+    "sha256": "a5c435f294eea8f88ce68dd27b8c3bfea7f777cb2fbba04fcd30eaa555f429ae",
+    "license": "OpenMDW-1.1",
+    "model_card_url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b"
+  },
+  "runtime": {
+    "name": "NeMo-Speech.cpp",
+    "version": "0.3.1",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "vram_total_mib": 12288,
+    "requested_device": "cuda:0",
+    "gpu_model_allocation": "PASS",
+    "cuda_fallback_counter": "NOT INSTRUMENTED BY THE C API"
+  },
+  "stream": {
+    "audio_chunk_ms": 100,
+    "model_chunk_seconds": 0.16,
+    "rnnt_right_context": 1,
+    "pace": "realtime",
+    "warm_stream_count": 3
+  },
+  "metrics": {
+    "model_load_s": 0.1718,
+    "decode_s": 0.0361,
+    "warm_compute_rtf_p95": 0.23699,
+    "paced_wall_rtf_p95": 1.0024,
+    "first_partial_latency_p95_s": 0.537,
+    "final_after_last_active_p95_s": 0.1634,
+    "raw_cer": {
+      "value": 0.40425531914893614,
+      "edits": 76,
+      "reference_characters": 188
+    },
+    "key_information": {
+      "accuracy": 0.5,
+      "matched": 3,
+      "total": 6
+    },
+    "utterance_coverage": {
+      "accuracy": 0,
+      "matched": 0,
+      "total": 9
+    },
+    "gpu_telemetry": {
+      "sample_count": 900,
+      "utilization_avg_pct": 26.7,
+      "utilization_max_pct": 88,
+      "vram_start_mib": 1077,
+      "vram_peak_mib": 2341,
+      "vram_end_mib": 2142
+    }
+  },
+  "acceptance_gates": {
+    "raw_cer_le_0_15": "FAIL",
+    "key_information_ge_0_95": "FAIL",
+    "warm_compute_rtf_lt_0_5": "PASS",
+    "first_partial_p95_le_1_5s": "PASS",
+    "final_after_last_active_p95_le_2_5s": "PASS",
+    "paced_wall_rtf_le_1": "FAIL",
+    "independent_held_out_corpus": "NOT TESTED"
+  },
+  "evidence": {
+    "transcript_text_persisted": false,
+    "run_already_existed_and_was_not_repeated": true,
+    "raw_report_sha256": null,
+    "raw_report_policy": "Full host report retained outside Git; compact receipt excludes event details."
+  },
+  "limitations": [
+    "The source fixture origin is undocumented and there is no independent held-out corpus.",
+    "The C API has no silent CPU-fallback counter; GPU allocation is observed, but a fallback count cannot be claimed.",
+    "P95 values are based on three warm streams only."
+  ]
+}
