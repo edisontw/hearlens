@@ -1,0 +1,29 @@
+{
+  "evidence": "postflight observation after real Chromium UI, loopback Edison API and synthetic virtual microphone ASR run",
+  "date": "2026-12-15",
+  "edisonSourceCommit": "a42654d6037bf8e83fddee75510d965e16260189",
+  "edisonSourceClean": true,
+  "officialStopScript": "scripts/stop.ps1",
+  "officialStopSucceeded": true,
+  "serviceProcessExited": true,
+  "crispAsrProcessesRemaining": 0,
+  "listenersRemaining": [],
+  "port8765Rebind": "PASS",
+  "runtimeControlRecordPresent": false,
+  "tasksInDatabaseAfterCleanup": 0,
+  "remainingFiles": {
+    "outputs": 0,
+    "inputs": 0,
+    "jobs": 0
+  },
+  "gpu": {
+    "afterStopUsedMiB": 1045,
+    "beforeStopUsedMiB": 4623,
+    "afterStopUtilizationPct": 0,
+    "device": "NVIDIA GeForce RTX 3060",
+    "afterStopFreeMiB": 11069
+  },
+  "testAudio": "synthetic virtual microphone fixture only",
+  "personalAudioUsed": false,
+  "cloudRequests": 0
+}
