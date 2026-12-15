@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261129-edison-input-vad1";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261129-edison-input-vad1";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261129-edison-input-vad1";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261129-edison-input-vad1";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261129-edison-input-vad1";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261129-edison-input-vad1";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261129-edison-input-vad1";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261216-qwen3-vllm2";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261216-qwen3-vllm2";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261216-qwen3-vllm2";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261216-qwen3-vllm2";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261216-qwen3-vllm2";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261216-qwen3-vllm2";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261216-qwen3-vllm2";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261129-edison-input-vad1";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection } from "./stt/provider.js?v=20261129-edison-input-vad1";
+} from "./caption-lifecycle.mjs?v=20261216-qwen3-vllm2";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection, validateEdisonQwenStreamEndpoint } from "./stt/provider.js?v=20261216-qwen3-vllm2";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261129-edison-input-vad1";
+} from "./zh-display.js?v=20261216-qwen3-vllm2";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -21,38 +21,38 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261129-edison-input-vad1";
+} from "./transcript-window.mjs?v=20261216-qwen3-vllm2";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261129-edison-input-vad1";
+} from "./caption-size.mjs?v=20261216-qwen3-vllm2";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261129-edison-input-vad1";
+} from "./caption-latency.mjs?v=20261216-qwen3-vllm2";
 import {
   captureAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261129-edison-input-vad1";
-import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261129-edison-input-vad1";
-import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/capture-profile.mjs?v=20261216-qwen3-vllm2";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261216-qwen3-vllm2";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261216-qwen3-vllm2";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261216-qwen3-vllm2";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/quick-presets.mjs?v=20261216-qwen3-vllm2";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261129-edison-input-vad1";
+} from "./stt/providers/tuning-profile.mjs?v=20261216-qwen3-vllm2";
 
-const BUILD_ID = "20261129-edison-input-vad1";
+const BUILD_ID = "20261216-qwen3-vllm2";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
@@ -196,8 +196,9 @@ function syncRecognitionProviderControls() {
   if (els.edisonModel) els.edisonModel.value = runtimeSttConfig.edisonModel;
   if (els.edisonLanguage) els.edisonLanguage.value = runtimeSttConfig.edisonLanguageMode;
   const local = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL;
+  const qwenStream = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_QWEN_STREAM;
   if (els.edisonModelControls) els.edisonModelControls.hidden = !local;
-  if (els.edisonInputControls) els.edisonInputControls.hidden = !local;
+  if (els.edisonInputControls) els.edisonInputControls.hidden = !(local || qwenStream);
   if (els.edisonBetaNote) els.edisonBetaNote.hidden = !local;
   if (els.sttPrivacyNotice) els.sttPrivacyNotice.textContent = captionSttPrivacyNotice(runtimeSttConfig.provider);
 }
@@ -210,14 +211,19 @@ function applyRecognitionProviderSettings() {
   const url = new URL(window.location.href);
   const selectedProvider = els.sttProvider?.value || STT_PROVIDER_IDS.GEMINI;
   const local = selectedProvider === STT_PROVIDER_IDS.EDISON_LOCAL;
+  const qwenStream = selectedProvider === STT_PROVIDER_IDS.EDISON_QWEN_STREAM;
   url.searchParams.set("stt", selectedProvider === STT_PROVIDER_IDS.GEMINI ? "gemini" : selectedProvider);
-  if (local) {
-    url.searchParams.set("edisonModel", els.edisonModel?.value || "breeze-asr-26-q5");
+  if (local || qwenStream) {
+    url.searchParams.set("edison", runtimeSttConfig.edisonUrl);
     url.searchParams.set("edisonLanguage", els.edisonLanguage?.value || "auto");
   } else {
-    url.searchParams.delete("edisonModel");
-    url.searchParams.delete("edisonLanguage");
     url.searchParams.delete("edison");
+    url.searchParams.delete("edisonLanguage");
+  }
+  if (local) {
+    url.searchParams.set("edisonModel", els.edisonModel?.value || "breeze-asr-26-q5");
+  } else {
+    url.searchParams.delete("edisonModel");
   }
   url.searchParams.delete("_build");
   window.location.assign(url);
@@ -1319,7 +1325,8 @@ function renderDiagnostics(track) {
   const settings = track.getSettings?.() ?? {};
   const supported = navigator.mediaDevices.getSupportedConstraints?.() ?? {};
   const requested = captureAudioConstraints(runtimeSttConfig.captureMode,
-    runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL ? selectedAudioInputDeviceId : "");
+    [STT_PROVIDER_IDS.EDISON_LOCAL, STT_PROVIDER_IDS.EDISON_QWEN_STREAM].includes(runtimeSttConfig.provider)
+      ? selectedAudioInputDeviceId : "");
   const safeRequested = { ...requested, deviceId: Boolean(selectedAudioInputDeviceId) };
   const safeSettings = { ...settings };
   delete safeSettings.deviceId;
@@ -1478,7 +1485,8 @@ async function startSession() {
   }
 
   // Reject unknown provider query parameters before requesting microphone access.
-  if (![STT_PROVIDER_IDS.BROWSER, STT_PROVIDER_IDS.GEMINI, STT_PROVIDER_IDS.GOOGLE, STT_PROVIDER_IDS.EDISON_LOCAL]
+  if (![STT_PROVIDER_IDS.BROWSER, STT_PROVIDER_IDS.GEMINI, STT_PROVIDER_IDS.GOOGLE,
+    STT_PROVIDER_IDS.EDISON_LOCAL, STT_PROVIDER_IDS.EDISON_QWEN_STREAM]
       .includes(runtimeSttConfig.provider)) {
     throw new Error("不支援的語音辨識選項；請使用預設 Gemini 字幕。");
   }
@@ -1486,6 +1494,9 @@ async function startSession() {
     validateEdisonLocalSelection({ endpoint: runtimeSttConfig.edisonUrl,
       model: runtimeSttConfig.edisonModel, languageMode: runtimeSttConfig.edisonLanguageMode,
       pageUrl: window.location.href });
+  }
+  if (runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_QWEN_STREAM) {
+    validateEdisonQwenStreamEndpoint(runtimeSttConfig.edisonUrl, window.location.href);
   }
 
   // Unsupported optional browser STT must not request microphone permission
@@ -1526,7 +1537,8 @@ async function startSession() {
 
   // getUserMedia here is used only for permission/device diagnostics.
   // The selected STT provider owns its actual recognition capture.
-  const selectedDeviceId = runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL
+  const selectedDeviceId = [STT_PROVIDER_IDS.EDISON_LOCAL, STT_PROVIDER_IDS.EDISON_QWEN_STREAM]
+    .includes(runtimeSttConfig.provider)
     ? selectedAudioInputDeviceId : "";
   const diagnosticStream = await navigator.mediaDevices.getUserMedia({
     audio: captureAudioConstraints(runtimeSttConfig.captureMode, selectedDeviceId),
@@ -1638,7 +1650,8 @@ async function startSession() {
     onStatus: ({ label, state }) => {
       if (sessionId !== activeSessionId) return;
       els.diagStt.textContent = label;
-      if (runtimeSttConfig.provider === STT_PROVIDER_IDS.EDISON_LOCAL) {
+      if ([STT_PROVIDER_IDS.EDISON_LOCAL, STT_PROVIDER_IDS.EDISON_QWEN_STREAM]
+        .includes(runtimeSttConfig.provider)) {
         const visibleState = ["loading", "processing", "listening", "error"].includes(state)
           ? state : "idle";
         setStatus(label || "Edison 本機字幕", visibleState);
@@ -2010,6 +2023,8 @@ if (runtimeSttConfig.provider === "gemini-live-transcribe") {
     : "Google Cloud 已選擇，但缺少 ?ws=wss://.../stt";
 } else if (runtimeSttConfig.provider === "edison-local-asr") {
   els.diagStt.textContent = "Edison 本機分段字幕 Experimental；模型只在此裝置執行";
+} else if (runtimeSttConfig.provider === "edison-qwen3-stream") {
+  els.diagStt.textContent = "Edison Qwen3-ASR-0.6B 官方 vLLM 即時串流；音訊留在本機";
 } else {
   els.diagStt.textContent = sttCapabilities.browserSpeech
     ? "可用（Browser fallback）"

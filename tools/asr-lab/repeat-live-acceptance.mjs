@@ -40,7 +40,9 @@ function summary(values) {
 export function aggregateReports(reports, warmupRuns = 1) {
   const scored = reports.slice(warmupRuns).filter(report => report?.e2eLatency?.measurementValid === true);
   const first = scored.map(report => report.e2eLatency.fixtureActivityToFirstCaptionMs);
+  const partial = scored.map(report => report.e2eLatency.fixtureActivityToFirstPartialMs).filter(Number.isFinite);
   const final = scored.map(report => report.e2eLatency.lastFixtureActivityToFinalCaptionMs);
+  const streamRtf = scored.map(report => report.edisonApi?.streaming?.realtimeFactor).filter(Number.isFinite);
   const allValid = reports.filter(report => report?.e2eLatency?.measurementValid === true);
   const toGate = (measurement, limitMs) => {
     const p95 = measurement.p95NearestRank;
@@ -70,7 +72,9 @@ export function aggregateReports(reports, warmupRuns = 1) {
     },
     metrics: {
       fixtureActivityToFirstCaptionMs: firstSummary,
+      fixtureActivityToFirstPartialMs: summary(partial),
       lastFixtureActivityToFinalCaptionMs: finalSummary,
+      streamingRealtimeFactor: summary(streamRtf),
     },
     modelCacheObservability: {
       reportedColdLoads: coldLoads,
@@ -79,6 +83,7 @@ export function aggregateReports(reports, warmupRuns = 1) {
     },
     provisionalComparisons: {
       firstCaption: toGate(firstSummary, 1500),
+      firstPartial: toGate(summary(partial), 1500),
       finalCaption: toGate(finalSummary, 2500),
     },
     sessionOutcomes: reports.map((report, index) => ({
@@ -86,8 +91,11 @@ export function aggregateReports(reports, warmupRuns = 1) {
       warmupExcluded: index < warmupRuns,
       measurementValid: report?.e2eLatency?.measurementValid === true,
       firstCaptionMs: report?.e2eLatency?.fixtureActivityToFirstCaptionMs ?? null,
+      firstPartialMs: report?.e2eLatency?.fixtureActivityToFirstPartialMs ?? null,
       finalCaptionMs: report?.e2eLatency?.lastFixtureActivityToFinalCaptionMs ?? null,
+      streamRtf: report?.edisonApi?.streaming?.realtimeFactor ?? null,
       asrRequests: report?.audioCoverage?.asrRequests ?? null,
+      streamFrames: report?.audioCoverage?.streamFrames ?? null,
       cleanupPassed: report?.cleanup?.allDeleted === true,
     })),
   };
@@ -98,6 +106,7 @@ async function run() {
   const warmupRuns = Number(argument("--warmup-runs", "1"));
   const outputRootArgument = argument("--out-dir");
   const model = argument("--model", "qwen3-asr-1.7b-q8");
+  const provider = argument("--provider", "edison-local-asr");
   const playSeconds = Number(argument("--play-seconds", "12"));
   if (!Number.isInteger(runCount) || runCount < 2 || runCount > 100) {
     throw new Error("--runs must be an integer from 2 to 100");
@@ -115,8 +124,9 @@ async function run() {
   const outputDirectory = resolve(outputRoot, "repeat-live-" + stamp);
   await mkdir(outputDirectory);
 
-  const forwarded = ["--model", model, "--play-seconds", String(playSeconds)];
-  for (const name of ["--audio", "--input-scale", "--browser-executable"]) {
+  const forwarded = ["--model", model, "--provider", provider, "--play-seconds", String(playSeconds)];
+  for (const name of ["--audio", "--input-scale", "--browser-executable", "--edison-url",
+    "--disconnected-edison-url"]) {
     const value = argument(name);
     if (value !== undefined) forwarded.push(name, value);
   }
@@ -158,6 +168,7 @@ async function run() {
     hearLensCommit: reports.find(report => report?.build?.commit)?.build?.commit || null,
     runnerDirty: reports.find(report => report?.build?.dirty !== undefined)?.build?.dirty ?? null,
     requestedModel: model,
+    requestedProvider: provider,
     requestedPlayedSeconds: playSeconds,
     receipts: outcomes.map((item, index) => ({
       session: index + 1,
