@@ -217,3 +217,33 @@ Next: reduce first-segment admission and cold-start cost, then rerun the same in
 The runner-only candidate tree from the other window is now local commit 48dab56e446400ef7a9351e720ccb8ca65dfb900, whose tree matches the validated candidate tree a1dec06ba903370f2c324a1855627d97cc036b90. Its checkout has no Git remote, so it has not been pushed or merged; two pre-existing documentation modifications were left untouched. Receipt hashes and the API/DB-only scope are recorded in [2026-12-15-meetflow-import-api.json](asr-development-results/2026-12-15-meetflow-import-api.json).
 
 **NOT TESTED:** browser UI, real audio or ASR, imported canonical transcript, and meeting minutes. This checkpoint is not a full MeetFlow integration acceptance.
+
+## Round 12 — Scored full-fixture Whisper browser E2E (2026-12-15)
+
+**PASS, full virtual-microphone flow and automatic scoring:** the clean HearLens runner commit e9ecc725174ce5ba891f9b3cd83c73bd15b39a92 played the full 45.554-second fixed WAV through headless Chromium 141 to an isolated loopback Edison instance and the existing whisper-large-v3-turbo / Faster-Whisper FP16 worker. Twenty VAD segments returned HTTP 200. The final-only review showed 20 confirmed timestamped caption rows; after stop the UI was idle. The 390 px layout fit without horizontal overflow and the disconnected loopback check failed closed with zero remote requests.
+
+The runner now scores the in-memory confirmed caption rows against the locked benchmark only when the played fixture SHA-256 and full duration match. It retains CER, key-field and utterance-coverage metrics, but removes caption/reference text, normalized text and matched variants before serializing the receipt. The receipt scan found none of those private fields.
+
+| Measure | Result | Evaluation |
+| --- | ---: | --- |
+| CER | 37 / 188 = **19.68%** | **FAIL** vs 15% |
+| Key information | 6 / 6 = **100%** | **PASS** on this fixture |
+| Utterance coverage | 5 / 9 = **55.6%** | 4 of 9 anchors missed |
+| Fixture activity to first caption | 6,087.3 ms | **FAIL** vs 1,500 ms; one run, not P95 |
+| Fixture activity to first request | 2,634.3 ms | Main pre-inference delay |
+| First request to first caption | 3,453.0 ms | Includes cold load and inference |
+| Cold model load | 1,567.7 ms | One cold request; 19 warm requests followed |
+| Warm worker inference | median 313.6 ms / P95 700.9 ms | 20 segment requests in one run |
+| Last fixture activity to final caption | 2,394.1 ms | Below 2,500 ms in this run; not P95 |
+| API wall latency | median 1,332.5 ms / P95 2,131.4 ms | 20 segment requests |
+| Text-bearing partial previews | 0 | 15 preview attempts were skipped |
+
+GPU host telemetry rose from 677 MiB to a sampled peak of 3,092 MiB and 100% utilization (78 samples). After the official Edison stop it returned to 672 MiB / 0%. The worker explicitly constructs WhisperModel with device="cuda" and verifies CUDA plus the selected compute type. The transcription response itself still does not include a per-task device field.
+
+**PASS, transient retention and teardown:** all 20 responses carried the transient confirmation and each task lookup returned 404; there were zero unexpected tasks or emergency deletes. After stop, listener count, database task rows, and input/job/output file counts were all zero. The browser receipt contains no recognized transcript text or task IDs. A metrics-only receipt is committed at [2026-12-15-round-12-whisper-browser-score.json](asr-development-results/2026-12-15-round-12-whisper-browser-score.json); its local source receipt SHA-256 is recorded there.
+
+The integrated CER (19.68%) is lower than the direct full-file Round 10 score, while key-field accuracy remains perfect on this fixture; coverage is still only 5/9. This is a single undocumented-origin fixture, not held-out human-speech evidence. The first-caption failure is mainly before the first request (2.63 seconds) plus the cold first request; DOM rendering after response was only 4.6 ms. Whisper is not in the current partial-preview model set, so this path shows final chunks and produces no text-bearing partial preview.
+
+**NOT TESTED:** held-out licensed corpus accuracy, physical microphone acoustics, reconnect/recovery, concurrent users, 60-minute operation, or MeetingFlow browser/canonical transcript/minutes. Audio is temporarily written during inference despite cleanup-before-response.
+
+Next: use the now-scored runner for a controlled VAD/chunk and warm-up A/B; retain the 1.5/2.5-second thresholds and do not merge PR #178 while first-caption latency and CER remain above target.
