@@ -292,7 +292,11 @@ async function main() {
           const pending = line.match(/pending=(\d+)/);
           if (!event || !pending) continue;
           const depth = Number(pending[1]);
-          window.__pendingDepthSamples.push({ event: event[1], depth });
+          const segment = line.match(/seg(\d+)\b/);
+          window.__pendingDepthSamples.push({
+            event: event[1], depth, at: performance.now(),
+            segmentIndex: segment ? Number(segment[1]) : null,
+          });
           if (event[1] === "segment-queued") {
             const duration = line.match(/duration=([\d.]+)s/);
             if (duration) window.__queuedSegmentAudioSeconds += Number(duration[1]);
@@ -334,6 +338,7 @@ async function main() {
         window.__edisonTranscriptions.push({
           status: response.status,
           requestStartedAt,
+          requestStartedAtPerf: started,
           requestMs: responseBodyAt - started,
           responseHeadersMs: responseHeadersAt - started,
           responseBodyAt,
@@ -497,12 +502,28 @@ async function main() {
       uiResults.fixtureActivity.lastActiveEndSeconds * 1000;
     const firstCaptionAt = Math.min(...captionRenderedRequests.map(item => item.captionRenderAt));
     const finalCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
+    const firstCaptionRequest = captionRenderedRequests.reduce((first, item) =>
+      !first || item.captionRenderAt < first.captionRenderAt ? item : first, null);
+    const firstRequestAt = Math.min(...uiResults.requests.map(item => item.requestStartedAtPerf)
+      .filter(Number.isFinite));
+    const firstSegmentQueuedAt = uiResults.pendingDepthSamples.find(item => item.event === "segment-queued")?.at ?? null;
+    const firstSegmentSubmitAt = uiResults.pendingDepthSamples.find(item => item.event === "segment-submit")?.at ?? null;
     const e2eLatency = {
       measurementValid: uiResults.statusState === "idle" && uiResults.pendingDepthAfterStop === 0 &&
         Number.isFinite(fixtureActivityStartAt) && Number.isFinite(fixtureActivityEndAt),
       method: "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
       fixtureActivityToFirstCaptionMs: Number((firstCaptionAt - fixtureActivityStartAt).toFixed(1)),
       lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAt - fixtureActivityEndAt).toFixed(1)),
+      fixtureActivityToFirstRequestMs: Number.isFinite(firstRequestAt)
+        ? Number((firstRequestAt - fixtureActivityStartAt).toFixed(1)) : null,
+      fixtureActivityToFirstSegmentQueuedMs: Number.isFinite(firstSegmentQueuedAt)
+        ? Number((firstSegmentQueuedAt - fixtureActivityStartAt).toFixed(1)) : null,
+      fixtureActivityToFirstSegmentSubmitMs: Number.isFinite(firstSegmentSubmitAt)
+        ? Number((firstSegmentSubmitAt - fixtureActivityStartAt).toFixed(1)) : null,
+      firstRequestToFirstCaptionMs: Number.isFinite(firstCaptionRequest?.requestStartedAtPerf)
+        ? Number((firstCaptionRequest.captionRenderAt - firstCaptionRequest.requestStartedAtPerf).toFixed(1)) : null,
+      firstCaptionAfterResponseMs: Number.isFinite(firstCaptionRequest?.captionRenderMs)
+        ? Number(firstCaptionRequest.captionRenderMs.toFixed(1)) : null,
       firstCaptionFromSuccessfulResponseCount: captionRenderedRequests.length,
       activityStartSeconds: uiResults.fixtureActivity.firstActiveStartSeconds,
       activityEndSeconds: uiResults.fixtureActivity.lastActiveEndSeconds,
