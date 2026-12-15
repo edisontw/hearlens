@@ -1,0 +1,330 @@
+{
+  "round": 14,
+  "date": "2026-12-15",
+  "status": {
+    "full_fixture_browser_e2e": "PASS",
+    "cuda_execution_without_cpu_fallback": "PASS",
+    "transient_cleanup": "PASS",
+    "cer_15_percent_gate": "FAIL",
+    "key_information_95_percent_gate": "FAIL",
+    "first_caption_1_5_second_gate": "FAIL (all four single-run proxies; not P95)",
+    "final_caption_2_5_second_gate": "FAIL for 2.0s; 1.5s individual samples below target; not P95",
+    "warm_rtf_below_0_5": "NOT TESTED"
+  },
+  "builds": {
+    "hearlens_commit": "09fb1e2e58e496f01c5beaa213ca0eeae06f51b4",
+    "edison_commit": "6a6f7b62d697455dd87a608ca540519e83eaffb5",
+    "main_commit": "0dea44221af33da667b71802849b17168426b585",
+    "hearlens_dirty_before_round": false,
+    "edison_source_dirty": false
+  },
+  "model": {
+    "id": "whisper-large-v3-turbo",
+    "engine": "faster-whisper",
+    "compute_type": "float16",
+    "ctranslate2_version": "4.6.2",
+    "faster_whisper_version": "1.2.1",
+    "cuda_device_count": 1,
+    "required_device": "cuda",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "gpu_total_mib": 12288,
+    "driver_version": "610.88"
+  },
+  "browser": {
+    "engine": "Chromium",
+    "version": "158.0.8127.108",
+    "headless": true,
+    "audio": "fixed WAV through virtual microphone"
+  },
+  "fixture": {
+    "id": "zh-tw-regression-v2",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "duration_seconds": 45.5539583333,
+    "recording_provenance": "undocumented; fixed regression fixture, not independent held-out human evidence"
+  },
+  "design": {
+    "sequence": [
+      "1.5",
+      "2.0",
+      "2.0",
+      "1.5"
+    ],
+    "scored_runs_per_setting": 2,
+    "all_runs_use_same_locked_wav": true,
+    "production_default_changed": false,
+    "one_unscored_warmup_seconds": 12,
+    "latency_method": "same Chromium performance.now clock; fixture RMS activity proxy; first successful-response caption DOM update; final segment-complete callback"
+  },
+  "warmup": {
+    "status": "PASS",
+    "api_requests": 5,
+    "successful_responses": 5,
+    "model_cold_loads": 1,
+    "warm_requests": 4,
+    "task_lookup_404": 5,
+    "unexpectedly_persisted": 0,
+    "cloud_requests": 0,
+    "source_receipt_sha256": "588fcada7f20412038acdec83c22ec187c8d7961a1d5a335717092964f4ffd46"
+  },
+  "comparisons": [
+    {
+      "max_segment_seconds": 1.5,
+      "run_count": 2,
+      "mean_cer_percent": 60.64,
+      "mean_key_fields_percent": 66.67,
+      "mean_utterance_coverage_percent": 22.22,
+      "mean_first_caption_ms": 3150.9,
+      "first_caption_range_ms": [
+        3145.6,
+        3156.2
+      ],
+      "mean_final_caption_ms": 1479.2,
+      "final_caption_range_ms": [
+        1369.8,
+        1588.7
+      ],
+      "mean_worker_inference_p95_ms": 569.2,
+      "mean_requests_per_run": 29.5,
+      "mean_client_pending_segments_max": 1
+    },
+    {
+      "max_segment_seconds": 2.0,
+      "run_count": 2,
+      "mean_cer_percent": 39.36,
+      "mean_key_fields_percent": 75.0,
+      "mean_utterance_coverage_percent": 55.56,
+      "mean_first_caption_ms": 3652.1,
+      "first_caption_range_ms": [
+        3606.6,
+        3697.5
+      ],
+      "mean_final_caption_ms": 2296.9,
+      "final_caption_range_ms": [
+        1477.1,
+        3116.6
+      ],
+      "mean_worker_inference_p95_ms": 623.1,
+      "mean_requests_per_run": 23,
+      "mean_client_pending_segments_max": 1
+    }
+  ],
+  "runs": [
+    {
+      "id": "round14-abba-01-1p5",
+      "status": "PASS",
+      "max_segment_seconds": 1.5,
+      "in_memory_harness_override": true,
+      "api_requests": 29,
+      "successful_responses": 29,
+      "score": {
+        "cer_edits": 102,
+        "reference_characters": 188,
+        "cer_percent": 54.26,
+        "key_fields_matched": 4,
+        "key_fields_total": 6,
+        "key_fields_percent": 66.67,
+        "utterances_matched": 2,
+        "utterances_total": 9,
+        "utterance_coverage_percent": 22.22
+      },
+      "latency_ms": {
+        "fixture_activity_to_first_caption": 3156.2,
+        "fixture_activity_to_first_request": 1597.1,
+        "last_activity_to_final_caption": 1369.8,
+        "partial_preview_text_events": 0,
+        "final_segment_completions": 29
+      },
+      "warmed_performance": {
+        "request_p95_ms": 1561.4,
+        "worker_inference_p95_ms": 606.6,
+        "cold_model_loads": 0,
+        "warm_requests": 29,
+        "client_pending_segments_max": 1
+      },
+      "gpu": {
+        "sampled_peak_used_mib": 3166,
+        "sampled_utilization_max_percent": 100,
+        "samples": 77
+      },
+      "transient_cleanup": {
+        "verified_requests": 29,
+        "task_lookup_404": 29,
+        "unexpectedly_persisted": 0,
+        "emergency_deletes": 0,
+        "all_deleted": true,
+        "cloud_requests": 0
+      },
+      "source_receipt_sha256": "7422f11878d884c0cd77f6199efc24edf28977e70e4ef4a924a8e8a40405b357"
+    },
+    {
+      "id": "round14-abba-02-2p0",
+      "status": "PASS",
+      "max_segment_seconds": 2.0,
+      "in_memory_harness_override": true,
+      "api_requests": 23,
+      "successful_responses": 23,
+      "score": {
+        "cer_edits": 75,
+        "reference_characters": 188,
+        "cer_percent": 39.89,
+        "key_fields_matched": 4,
+        "key_fields_total": 6,
+        "key_fields_percent": 66.67,
+        "utterances_matched": 5,
+        "utterances_total": 9,
+        "utterance_coverage_percent": 55.56
+      },
+      "latency_ms": {
+        "fixture_activity_to_first_caption": 3697.5,
+        "fixture_activity_to_first_request": 2131.3,
+        "last_activity_to_final_caption": 3116.6,
+        "partial_preview_text_events": 0,
+        "final_segment_completions": 23
+      },
+      "warmed_performance": {
+        "request_p95_ms": 1564.3,
+        "worker_inference_p95_ms": 667.1,
+        "cold_model_loads": 0,
+        "warm_requests": 23,
+        "client_pending_segments_max": 1
+      },
+      "gpu": {
+        "sampled_peak_used_mib": 3172,
+        "sampled_utilization_max_percent": 100,
+        "samples": 81
+      },
+      "transient_cleanup": {
+        "verified_requests": 23,
+        "task_lookup_404": 23,
+        "unexpectedly_persisted": 0,
+        "emergency_deletes": 0,
+        "all_deleted": true,
+        "cloud_requests": 0
+      },
+      "source_receipt_sha256": "9a29a0802a050c44477827b64eb7385e1e344c698a516ac4e5f2890b164f00ed"
+    },
+    {
+      "id": "round14-abba-03-2p0",
+      "status": "PASS",
+      "max_segment_seconds": 2.0,
+      "in_memory_harness_override": true,
+      "api_requests": 23,
+      "successful_responses": 23,
+      "score": {
+        "cer_edits": 73,
+        "reference_characters": 188,
+        "cer_percent": 38.83,
+        "key_fields_matched": 5,
+        "key_fields_total": 6,
+        "key_fields_percent": 83.33,
+        "utterances_matched": 5,
+        "utterances_total": 9,
+        "utterance_coverage_percent": 55.56
+      },
+      "latency_ms": {
+        "fixture_activity_to_first_caption": 3606.6,
+        "fixture_activity_to_first_request": 2161.0,
+        "last_activity_to_final_caption": 1477.1,
+        "partial_preview_text_events": 0,
+        "final_segment_completions": 23
+      },
+      "warmed_performance": {
+        "request_p95_ms": 1583.3,
+        "worker_inference_p95_ms": 579.1,
+        "cold_model_loads": 0,
+        "warm_requests": 23,
+        "client_pending_segments_max": 1
+      },
+      "gpu": {
+        "sampled_peak_used_mib": 3172,
+        "sampled_utilization_max_percent": 100,
+        "samples": 78
+      },
+      "transient_cleanup": {
+        "verified_requests": 23,
+        "task_lookup_404": 23,
+        "unexpectedly_persisted": 0,
+        "emergency_deletes": 0,
+        "all_deleted": true,
+        "cloud_requests": 0
+      },
+      "source_receipt_sha256": "1992d38e3140454235e6fc4d73c1bfeee4cebdcb8d60d36e75d0fc5e29096457"
+    },
+    {
+      "id": "round14-abba-04-1p5",
+      "status": "PASS",
+      "max_segment_seconds": 1.5,
+      "in_memory_harness_override": true,
+      "api_requests": 30,
+      "successful_responses": 30,
+      "score": {
+        "cer_edits": 126,
+        "reference_characters": 188,
+        "cer_percent": 67.02,
+        "key_fields_matched": 4,
+        "key_fields_total": 6,
+        "key_fields_percent": 66.67,
+        "utterances_matched": 2,
+        "utterances_total": 9,
+        "utterance_coverage_percent": 22.22
+      },
+      "latency_ms": {
+        "fixture_activity_to_first_caption": 3145.6,
+        "fixture_activity_to_first_request": 1608.3,
+        "last_activity_to_final_caption": 1588.7,
+        "partial_preview_text_events": 0,
+        "final_segment_completions": 30
+      },
+      "warmed_performance": {
+        "request_p95_ms": 1472.1,
+        "worker_inference_p95_ms": 531.9,
+        "cold_model_loads": 0,
+        "warm_requests": 30,
+        "client_pending_segments_max": 1
+      },
+      "gpu": {
+        "sampled_peak_used_mib": 3165,
+        "sampled_utilization_max_percent": 100,
+        "samples": 77
+      },
+      "transient_cleanup": {
+        "verified_requests": 30,
+        "task_lookup_404": 30,
+        "unexpectedly_persisted": 0,
+        "emergency_deletes": 0,
+        "all_deleted": true,
+        "cloud_requests": 0
+      },
+      "source_receipt_sha256": "4e61e6a82529b66a2b64df2be4714ffe77c1c3ea7982ab779eb5740fc4e9129f"
+    }
+  ],
+  "interpretation": [
+    "2.0s improved mean CER by 21.28 percentage points, key-field accuracy by 8.33 points, and utterance coverage by 33.34 points versus 1.5s, but mean first-caption latency worsened by 501.2 ms.",
+    "1.5s mean final-caption proxy was below 2.5s, but its CER and key-information gates failed. The 2.0s final-caption observations straddled 2.5s; two runs cannot establish P95.",
+    "All four first-caption fixture proxies remained above 1500 ms. No text-bearing partial preview was emitted.",
+    "Both settings kept the client pending-segment maximum at 1; neither met the CER target, and neither is selected as the product default."
+  ],
+  "postflight": {
+    "official_authenticated_shutdown": true,
+    "listeners_on_test_ports": 0,
+    "runtime_control_present": false,
+    "task_rows": 0,
+    "transient_task_rows": 0,
+    "input_files": 0,
+    "job_files": 0,
+    "output_files": 0,
+    "logs_bytes": 1852,
+    "log_sensitive_pattern_matches": 0,
+    "gpu_used_after_stop_mib": 672,
+    "gpu_utilization_after_stop_percent": 0
+  },
+  "privacy": {
+    "raw_caption_or_reference_persisted": false,
+    "task_ids_in_compact_receipt": 0,
+    "temporary_audio_write_during_inference": true,
+    "transient_cleanup_before_response": "PASS for all tested requests",
+    "formal_service_modified": false,
+    "report_scope": "metrics only; no caption/reference text, task IDs, credentials, or local DataRoot path"
+  },
+  "rtf_measurement": "NOT TESTED in this harness revision; per-request worker inference time and decoded audio duration were not yet aggregated"
+}
