@@ -39,7 +39,7 @@ import {
 } from "./stt/providers/capture-profile.mjs?v=20261215-edison-partial-preview1";
 import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261215-edison-partial-preview1";
 import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261215-edison-partial-preview1";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261215-edison-partial-preview1";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261215-edison-partial-preview2";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,

@@ -9,8 +9,12 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261215-edison-partial-preview1";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261215-edison-partial-preview2";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
+
+const transientHealthResponse = () => ({ ok: true, json: async () => ({
+  capabilities: { transient_transcription: { available: true } },
+}) });
 
 function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {
   const envelope = [0.22, 0.62, 1, 0.32, 0.78, 0.12, 0.54, 0.28];
@@ -131,7 +135,7 @@ test("stopping startup aborts a stalled Edison model-status response body", asyn
   const requests = [];
   globalThis.fetch = async (url, options = {}) => {
     requests.push(url);
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       statusSignal = options.signal;
       return { ok: true, json: () => {
@@ -194,8 +198,9 @@ test("Edison submit sends a complete WAV with an allowlisted model and language"
   const fetchImpl = async (url, options = {}) => {
     requests.push({ url, options });
     return url.endsWith("/health")
-      ? { ok: true }
-      : { ok: true, json: async () => ({ text: "本機測試", duration: 1, segments: [{ start: 0, end: 1, text: "本機測試" }] }) };
+      ? transientHealthResponse()
+      : { ok: true, headers: { get: name => name === "X-Edison-Transient" ? "true" : null },
+        json: async () => ({ text: "本機測試", duration: 1, segments: [{ start: 0, end: 1, text: "本機測試" }] }) };
   };
   const wav = encodeWav16kMono([new Float32Array([0, 0.25])]);
   const result = await submitEdisonAudio({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
@@ -209,6 +214,7 @@ test("Edison submit sends a complete WAV with an allowlisted model and language"
   assert.equal(form.get("language"), "auto");
   assert.equal(form.get("response_format"), "verbose_json");
   assert.equal(form.get("task_class"), "interactive");
+  assert.equal(form.get("transient"), "true");
   assert.equal(form.get("file").type, "audio/wav");
   await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765",
     model: "arbitrary-model", wav, fetchImpl }), /不支援所選的 Edison ASR 模型/);
@@ -216,12 +222,35 @@ test("Edison submit sends a complete WAV with an allowlisted model and language"
 
 test("Edison submit accepts an explicit no-speech result without inventing caption text", async () => {
   const fetchImpl = async url => url.endsWith("/health")
-    ? { ok: true }
-    : { ok: true, json: async () => ({ text: "", segments: [], no_speech: true }) };
+    ? transientHealthResponse()
+    : { ok: true, headers: { get: name => name === "X-Edison-Transient" ? "true" : null },
+      json: async () => ({ text: "", segments: [], no_speech: true }) };
   const result = await submitEdisonAudio({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
     wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl });
   assert.equal(result.no_speech, true);
   assert.equal(result.text, "");
+});
+
+test("Edison submit refuses servers without the transient retention capability before upload", async () => {
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    requests.push({ url, options });
+    return { ok: true, json: async () => ({ capabilities: { asr: { available: true } } }) };
+  };
+  await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765",
+    model: "breeze-asr-26-q5", wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl }),
+  /不支援暫存轉錄清理/);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "http://127.0.0.1:8765/health");
+});
+
+test("Edison submit rejects a response that does not confirm transient cleanup", async () => {
+  const fetchImpl = async url => url.endsWith("/health")
+    ? transientHealthResponse()
+    : { ok: true, headers: { get: () => null }, json: async () => ({ text: "不應顯示", segments: [] }) };
+  await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765",
+    model: "breeze-asr-26-q5", wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl }),
+  /未確認暫存音訊已清理/);
 });
 
 test("an Edison transcription response body remains covered by its request timeout", async () => {
@@ -234,7 +263,7 @@ test("an Edison transcription response body remains covered by its request timeo
     signal: callerAbort.signal,
     requestTimeoutMs: 10,
     fetchImpl: async (url, options = {}) => {
-      if (url.endsWith("/health")) return { ok: true };
+      if (url.endsWith("/health")) return transientHealthResponse();
       requestSignal = options.signal;
       return { ok: true, json: () => new Promise((_resolve, reject) => {
         requestSignal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
@@ -266,7 +295,7 @@ test("cancelling an Edison transcription while reading its body preserves AbortE
     signal: callerAbort.signal,
     requestTimeoutMs: 1_000,
     fetchImpl: async (url, options = {}) => {
-      if (url.endsWith("/health")) return { ok: true };
+      if (url.endsWith("/health")) return transientHealthResponse();
       requestSignal = options.signal;
       return { ok: true, json: () => new Promise((_resolve, reject) => {
         rejectBody = reject;
@@ -296,7 +325,7 @@ test("Edison segment timestamps stay within the submitted audio window", async (
   const finals = [];
   globalThis.window = { setTimeout, clearTimeout };
   globalThis.fetch = async url => url.endsWith("/health")
-    ? { ok: true }
+    ? transientHealthResponse()
     : { ok: true, json: async () => ({ text: "alpha bravo charlie", duration: 1, segments: [
       { start: "invalid", text: "alpha" },
       { start: -2, text: "bravo" },
@@ -323,7 +352,7 @@ test("Edison offline errors are actionable and never trigger a cloud fallback", 
   await assert.rejects(() => submitEdisonAudio({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5",
     wav: encodeWav16kMono([new Float32Array([0, 0])]), fetchImpl: async () => {
       count += 1;
-      if (count === 1) return { ok: true };
+      if (count === 1) return transientHealthResponse();
       throw new TypeError("Failed to fetch");
     } }), /Edison 本機服務連線中斷.*未轉送雲端/);
 });
@@ -391,7 +420,7 @@ test("Edison local provider sends VAD-delimited microphone segments while listen
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
     requests.push({ url, options });
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) return { ok: true, json: async () => ({ status: "available",
       active_model_id: "breeze-asr-26-q5" }) };
     return { ok: true, json: async () => ({ text: "本機字幕測試", duration: 1.5,
@@ -462,7 +491,7 @@ test("Edison shows one provisional preview before the VAD final without adding i
   Object.defineProperty(globalThis, "navigator", { configurable: true,
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } } });
   globalThis.fetch = async (url, options = {}) => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) return { ok: true,
       json: async () => ({ status: "available", active_model_id: "qwen3-asr-1.7b-q8" }) };
     if (url.endsWith("/v1/audio/transcriptions")) {
@@ -536,7 +565,7 @@ test("an empty VAD final clears its earlier provisional preview", async () => {
   globalThis.window = { setTimeout, clearTimeout };
   let transcriptions = 0;
   globalThis.fetch = async url => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/v1/audio/transcriptions")) {
       transcriptions += 1;
       return { ok: true, json: async () => transcriptions === 1
@@ -587,7 +616,7 @@ test("sustained digital silence does not create Edison ASR tasks", async () => {
   const requests = [];
   globalThis.fetch = async (url, options = {}) => {
     requests.push({ url, options });
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) return { ok: true, json: async () => ({ status: "available",
       active_model_id: "breeze-asr-26-q5" }) };
     return { ok: true, json: async () => ({ text: "unexpected" }) };
@@ -633,7 +662,7 @@ test("a repeated phrase after VAD silence is not removed as cross-segment overla
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
   });
   globalThis.fetch = async url => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }
@@ -692,7 +721,7 @@ test("overlap dedupe remains active across max-duration splits of one utterance"
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
   });
   globalThis.fetch = async url => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }
@@ -758,7 +787,7 @@ test("an ended Edison microphone track fail-stops and releases the active captur
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } },
   });
   globalThis.fetch = async url => url.endsWith("/health")
-    ? { ok: true }
+    ? transientHealthResponse()
     : { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
   let provider;
   const errors = [];
@@ -819,7 +848,7 @@ test("an already-ended Edison microphone track is rejected before creating an Au
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) } },
   });
   globalThis.fetch = async url => url.endsWith("/health")
-    ? { ok: true }
+    ? transientHealthResponse()
     : { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
   const provider = new EdisonLocalAsrProvider({ endpoint: "http://127.0.0.1:8765", model: "breeze-asr-26-q5" });
   try {
@@ -867,7 +896,7 @@ test("a muted Edison microphone track pauses capture and resumes without ending 
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } },
   });
   globalThis.fetch = async url => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }
@@ -943,7 +972,7 @@ test("a long pause after a maximum segment does not prepend stale speech to the 
     value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
   });
   globalThis.fetch = async (url, options = {}) => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }
@@ -1062,7 +1091,7 @@ test("stopping during microphone permission stops a stream granted later", async
     } } },
   });
   globalThis.fetch = async url => url.endsWith("/health")
-    ? { ok: true }
+    ? transientHealthResponse()
     : { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
   const statuses = [];
   try {
@@ -1119,7 +1148,7 @@ test("dispose drains an aborted generation before restart and ignores its late t
     }) } },
   });
   globalThis.fetch = async (url, options = {}) => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }
@@ -1204,7 +1233,7 @@ test("a failed local request fail-stops without retry, then an explicit restart 
     } } },
   });
   globalThis.fetch = async (url) => {
-    if (url.endsWith("/health")) return { ok: true };
+    if (url.endsWith("/health")) return transientHealthResponse();
     if (url.endsWith("/api/v1/asr/status")) {
       return { ok: true, json: async () => ({ status: "available", active_model_id: "breeze-asr-26-q5" }) };
     }

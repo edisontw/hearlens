@@ -7,9 +7,9 @@ import { GeminiLiveTranscribeProvider } from
 import { GoogleCloudStreamingProvider } from
   "./providers/google-cloud-streaming.js?v=20261215-edison-partial-preview1";
 import { EdisonLocalAsrProvider } from
-  "./providers/edison-local-asr.mjs?v=20261215-edison-partial-preview1";
+  "./providers/edison-local-asr.mjs?v=20261215-edison-partial-preview2";
 export { validateEdisonLocalSelection } from
-  "./providers/edison-local-asr.mjs?v=20261215-edison-partial-preview1";
+  "./providers/edison-local-asr.mjs?v=20261215-edison-partial-preview2";
 
 export const STT_PROVIDER_IDS = Object.freeze({
   AUTO: "auto",

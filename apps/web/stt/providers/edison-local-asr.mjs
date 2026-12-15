@@ -1,5 +1,5 @@
 import { captureAudioConstraints } from "./capture-profile.mjs?v=20261215-edison-partial-preview1";
-import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261215-edison-partial-preview1";
+import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261215-edison-partial-preview2";
 
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 15 * 60;
@@ -75,6 +75,10 @@ async function checkEdisonHealth(endpoint, { fetchImpl = fetch, signal,
     throw new Error("無法連線至 Edison 本機服務；請確認 127.0.0.1:8765 正在執行。未轉送雲端。");
   }
   if (!response.ok) throw new Error("Edison 本機服務目前無法使用；未轉送雲端。");
+  const health = await readEdisonJson(response, "無法確認 Edison 暫存轉錄能力；未上傳音訊。未轉送雲端。");
+  if (health?.capabilities?.transient_transcription?.available !== true) {
+    throw new Error("Edison 本機服務不支援暫存轉錄清理；未上傳音訊。未轉送雲端。");
+  }
   return response;
 }
 
@@ -156,6 +160,7 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   form.append("language", language);
   form.append("response_format", "verbose_json");
   form.append("task_class", "interactive");
+  form.append("transient", "true");
   const { response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
     method: "POST",
     body: form,
@@ -172,6 +177,9 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
   });
   if (!response.ok) {
     throw new Error(typeof result?.detail === "string" ? result.detail : "Edison 本機轉錄失敗。");
+  }
+  if (response.headers && response.headers.get("X-Edison-Transient") !== "true") {
+    throw new Error("Edison 未確認暫存音訊已清理；字幕已停止顯示。未轉送雲端。");
   }
   if (typeof result?.text !== "string" || (!result.text.trim() && result.no_speech !== true)) {
     throw new Error("Edison 本機 ASR 沒有回傳逐字稿。");

@@ -134,6 +134,7 @@ async function main() {
   const fixtureSha256 = createHash("sha256").update(fixture).digest("hex");
   const taskIds = new Set();
   let report;
+  let uiResults;
   const server = createServer(async (request, response) => {
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405).end();
@@ -176,6 +177,8 @@ async function main() {
     assert.equal(healthResponse.status, 200, "Edison health must be reachable on IPv4 loopback");
     const health = await healthResponse.json();
     assert.equal(health.host, "127.0.0.1");
+    assert.equal(health.capabilities?.transient_transcription?.available, true,
+      "Edison must support transient audio cleanup before fixture playback starts");
     assert.equal(health.queue?.gpu_concurrency_limit, 1, "Edison GPU concurrency must remain single-flight");
     if (!ALLOW_BUSY) {
       assert.equal(health.queue?.active, 0, "Edison must be idle before this acceptance run");
@@ -351,6 +354,8 @@ async function main() {
           responseHeadersMs: responseHeadersAt - started,
           responseBodyAt,
           taskId: response.headers.get("X-Edison-Task-Id"),
+          transientRequested: options?.body instanceof FormData ? options.body.get("transient") : null,
+          transientConfirmed: response.headers.get("X-Edison-Transient"),
           handlerWaitMs: Number(response.headers.get("X-Edison-Handler-Wait-Ms")),
           pipelineTimings: timingsHeader ? JSON.parse(timingsHeader) : null,
           modelCacheHit: timingsHeader ? JSON.parse(timingsHeader).worker_model_cache_hit : null,
@@ -378,7 +383,7 @@ async function main() {
     await waitForEdisonIdle(Math.max(180_000, PLAY_SECONDS * 3000 + 180_000));
     stopTelemetry();
 
-    const uiResults = await primaryPage.evaluate(() => ({
+    uiResults = await primaryPage.evaluate(() => ({
       provider: document.querySelector("#stt-provider").value,
       mediaRequests: window.__fixtureGetUserMediaCalls,
       caption: document.querySelector("#caption").innerText,
@@ -428,6 +433,8 @@ async function main() {
     for (const request of uiResults.requests) {
       assert.equal(request.status, 200);
       assert.match(request.taskId || "", /^[0-9a-f]{32}$/i, "Edison task ID must be exposed for cleanup");
+      assert.equal(request.transientRequested, "true", "HearLens must request Edison transient processing");
+      assert.equal(request.transientConfirmed, "true", "Edison must confirm cleanup before returning the transcript");
       assert.equal(request.engine, MODEL_ENGINES.get(MODEL), "the response must prove the selected local Edison engine ran");
       assert.equal(request.model, MODEL);
       taskIds.add(request.taskId);
@@ -656,23 +663,25 @@ async function main() {
         .map(item => item.taskId).filter(id => /^[0-9a-f]{32}$/i.test(id || ""))).catch(() => []);
       for (const id of ids) taskIds.add(id);
     }
-    const deletedTaskIds = [];
     const cleanupFailureIds = [];
     const verifiedNotFoundIds = [];
+    const unexpectedlyPersistedIds = [];
+    const emergencyDeletedIds = [];
     for (const id of taskIds) {
-      const cleanup = await fetch(`${EDISON}/api/v1/tasks/${id}`, { method: "DELETE" }).catch(() => null);
-      if (cleanup?.ok) {
-        const verify = await fetch(`${EDISON}/api/v1/tasks/${id}`).catch(() => null);
-        if (verify?.status === 404) {
-          deletedTaskIds.push(id);
-          verifiedNotFoundIds.push(id);
-        } else {
-          cleanupFailureIds.push(id);
-          process.stderr.write(`WARNING: task deletion was not verified as 404\n`);
-        }
+      const lookup = await fetch(`${EDISON}/api/v1/tasks/${id}`).catch(() => null);
+      if (lookup?.status === 404) {
+        verifiedNotFoundIds.push(id);
+        continue;
+      }
+      if (lookup?.ok) {
+        unexpectedlyPersistedIds.push(id);
+        const cleanup = await fetch(`${EDISON}/api/v1/tasks/${id}`, { method: "DELETE" }).catch(() => null);
+        const verify = cleanup?.ok ? await fetch(`${EDISON}/api/v1/tasks/${id}`).catch(() => null) : null;
+        if (verify?.status === 404) emergencyDeletedIds.push(id);
+        else cleanupFailureIds.push(id);
       } else {
         cleanupFailureIds.push(id);
-        process.stderr.write(`WARNING: failed to delete an Edison task\n`);
+        process.stderr.write(`WARNING: transient Edison task absence could not be verified\n`);
       }
     }
     await browser?.close();
@@ -681,9 +690,13 @@ async function main() {
       const gpuAfter = await fetch(`${EDISON}/v1/system/gpu`).then(response => response.json()).catch(() => null);
       if (gpuAfter) report.gpu.afterMiB = { used: gpuAfter.used_mb, free: gpuAfter.free_mb };
       report.cleanup = {
-        deletedTaskIds: deletedTaskIds.length,
+        verifiedTransientRequests: (uiResults?.requests || [])
+          .filter(item => item.transientConfirmed === "true").length,
         verifiedNotFound: verifiedNotFoundIds.length,
-        allDeleted: cleanupFailureIds.length === 0 && verifiedNotFoundIds.length === taskIds.size,
+        unexpectedlyPersisted: unexpectedlyPersistedIds.length,
+        emergencyDeleted: emergencyDeletedIds.length,
+        allDeleted: cleanupFailureIds.length === 0 && unexpectedlyPersistedIds.length === 0 &&
+          verifiedNotFoundIds.length === taskIds.size,
       };
       const serialized = JSON.stringify(report, null, 2) + "\n";
       if (REPORT_PATH) {
