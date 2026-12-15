@@ -207,3 +207,13 @@ The latency split points to both the roughly 2.6-second wait before the first re
 **NOT TESTED:** held-out or licensed human-speech accuracy, CER/critical-information score, reconnect/recovery, multi-user load, 60-minute soak, physical microphone acoustics, or MeetingFlow browser/canonical transcript/minutes. Audio was temporarily written during inference despite cleanup-before-response.
 
 Next: reduce first-segment admission and cold-start cost, then rerun the same integrated flow with multiple sessions; preserve the 1.5/2.5-second thresholds. Keep PR #178 draft because first-caption latency still fails and the expanded-corpus quality gate remains open.
+
+## Cross-project checkpoint — MeetFlow loopback import API (2026-12-15)
+
+**PASS, API/database assertions only:** the adjacent MeetFlow loopback run created a synthetic HearLens export import with HTTP 201; revision readback returned 200; an incorrect meeting was rejected with 409; replaying the same source returned 200 and reused the original revision. SQLite showed one durable import and zero canonical segments. Source paragraph order and timestamps were retained, with offsets 0 and 2,750 ms; end times, speakers, and source revision were not invented. HearLens has no durable revision field, so the receipt records the revision as null.
+
+**Cleanup status:** the original postflight receipt remains **FAIL** because its immediate port-rebind check failed. A separate later observation found the port bindable with no TCP listener, all five test processes exited, and no test temporary directory left. This later observation supplements but does not overwrite the original receipt.
+
+The runner-only candidate tree from the other window is now local commit 48dab56e446400ef7a9351e720ccb8ca65dfb900, whose tree matches the validated candidate tree a1dec06ba903370f2c324a1855627d97cc036b90. Its checkout has no Git remote, so it has not been pushed or merged; two pre-existing documentation modifications were left untouched. Receipt hashes and the API/DB-only scope are recorded in [2026-12-15-meetflow-import-api.json](asr-development-results/2026-12-15-meetflow-import-api.json).
+
+**NOT TESTED:** browser UI, real audio or ASR, imported canonical transcript, and meeting minutes. This checkpoint is not a full MeetFlow integration acceptance.
