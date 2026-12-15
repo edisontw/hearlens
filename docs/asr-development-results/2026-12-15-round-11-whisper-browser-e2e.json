@@ -1,0 +1,104 @@
+{
+  "round": 11,
+  "date": "2026-12-15",
+  "scope": "real Chromium UI + loopback Edison API + local Faster-Whisper model, using a synthetic virtual microphone fixture",
+  "status": {
+    "browser_e2e": "PASS",
+    "transient_cleanup": "PASS",
+    "mobile_layout": "PASS",
+    "disconnected_endpoint_fail_closed": "PASS",
+    "first_caption_1_5s_gate": "FAIL",
+    "final_caption_2_5s_fixture_proxy": "PASS (single run; not a P95 claim)"
+  },
+  "builds": {
+    "hearlens_commit": "1d814efe0a5cf150d3a5017057ddbfdbd3a476f9",
+    "hearlens_dirty": false,
+    "edison_commit": "6a6f7b62d697455dd87a608ca540519e83eaffb5",
+    "edison_dirty": false
+  },
+  "browser": {
+    "engine": "chromium",
+    "version": "141.0.7390.37",
+    "headless": true
+  },
+  "model": {
+    "id": "whisper-large-v3-turbo",
+    "engine": "faster-whisper",
+    "configured_compute_type": "float16",
+    "worker_device_path": "CUDA (WhisperModel constructed with device='cuda'; no CPU retry path in this worker)",
+    "per_task_device_field_exposed_by_transcription_response": false,
+    "gpu_verification": "direct CUDA benchmark for the same model is recorded in Round 10; this E2E also sampled host GPU use during inference"
+  },
+  "fixture": {
+    "id": "hearlens-zh-tw-regression-v2.wav",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "source_duration_seconds": 45.553958333333334,
+    "played_seconds": 12,
+    "recording_provenance": "undocumented; this is a fixed regression fixture, not held-out human-speech evidence"
+  },
+  "integration": {
+    "vad_segments": 5,
+    "api_requests": 5,
+    "successful_http_responses": 5,
+    "transient_confirmations": 5,
+    "task_lookup_404": 5,
+    "unexpectedly_persisted_tasks": 0,
+    "emergency_deletes": 0,
+    "final_caption_rows": 5,
+    "timestamps_rendered": 5,
+    "ui_state_after_stop": "idle",
+    "partial_previews_with_text": 0,
+    "partial_previews_skipped": 4,
+    "cloud_requests_from_disconnected_check": 0,
+    "disconnected_check_failed_closed": true
+  },
+  "latency_ms": {
+    "fixture_activity_to_first_caption": 6285.1,
+    "fixture_activity_to_first_request": 2626,
+    "first_request_to_first_caption": 3659.1,
+    "caption_dom_update_after_response": 5.1,
+    "last_fixture_activity_to_final_caption": 1906.3,
+    "api_request_count": 5,
+    "api_request_median": 1324.1,
+    "api_request_p95_small_sample": 3654,
+    "api_request_max": 3654,
+    "worker_model_load_p95": 1812.2,
+    "worker_inference_p95": 704.7,
+    "gpu_gate_p95": 612.2,
+    "sample_note": "five API requests from one 12-second playback; not a stable P95 population"
+  },
+  "gpu": {
+    "total_mib": 12288,
+    "used_before_mib": 743,
+    "sampled_peak_used_mib": 3157,
+    "sampled_min_free_mib": 8957,
+    "sampled_peak_utilization_pct": 100,
+    "sample_count": 25,
+    "used_after_service_stop_mib": 2965,
+    "utilization_after_service_stop_pct": 1
+  },
+  "postflight": {
+    "official_service_stop": true,
+    "test_listeners": 0,
+    "task_rows": 0,
+    "input_files": 0,
+    "job_files": 0,
+    "output_files": 0,
+    "temporary_worktree_junctions_removed": true
+  },
+  "privacy": {
+    "raw_transcript_fields_in_browser_receipt": 0,
+    "task_id_fields_in_browser_receipt": 0,
+    "audio_files_in_isolated_data_root_after_stop": 0,
+    "test_mode_audio_was_temporarily_written_for_inference": true,
+    "formal_service_modified": false
+  },
+  "source_browser_receipt_sha256": "e4a44d7cc58a30ad1aaa67148eb3e12706e12dbe6f9edb73299a20e081fb6f67",
+  "limitations": [
+    "No CER or key-information score: the browser receipt stores lengths and timings, not transcript text.",
+    "First-caption latency is 6285.1 ms in this single run, above the unchanged 1500 ms gate.",
+    "The final-caption proxy is 1906.3 ms in this single run, below 2500 ms, but is not an utterance-end acoustic measurement.",
+    "No reconnect, concurrent-user, 60-minute soak, held-out corpus, physical microphone, or MeetingFlow browser/minutes test was performed.",
+    "Transient mode deletes audio and result artifacts before responding, but audio is temporarily written during inference."
+  ]
+}
