@@ -29,6 +29,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gpu_telemetry import GpuSampler, parse_gpu_sample
 from benchmark import BENCHMARK, load_fixture, score as score_transcript
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,82 +65,6 @@ def percentile(values: list[float], quantile: float) -> float | None:
     if lower == upper:
         return ordered[lower]
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
-
-
-def parse_gpu_sample(line: str) -> dict | None:
-    try:
-        row = next(csv.reader([line], skipinitialspace=True))
-        if len(row) < 4:
-            return None
-        return {
-            "timestamp": row[0].strip(),
-            "memory_total_mib": int(row[1].strip()),
-            "memory_used_mib": int(row[2].strip()),
-            "utilization_gpu_pct": int(row[3].strip()),
-        }
-    except (StopIteration, ValueError, csv.Error):
-        return None
-
-
-class GpuSampler:
-    def __init__(self) -> None:
-        self.samples: list[dict] = []
-        self.process: subprocess.Popen | None = None
-        self.reader: threading.Thread | None = None
-        self.error: str | None = None
-
-    def start(self) -> None:
-        executable = shutil.which("nvidia-smi")
-        if not executable:
-            self.error = "nvidia_smi_unavailable"
-            return
-        try:
-            self.process = subprocess.Popen(
-                [executable, "--query-gpu=timestamp,memory.total,memory.used,utilization.gpu",
-                 "--format=csv,noheader,nounits", "--loop-ms=200"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", bufsize=1,
-            )
-        except OSError:
-            self.error = "nvidia_smi_start_failed"
-            self.process = None
-            return
-
-        def read_samples() -> None:
-            assert self.process and self.process.stdout
-            for line in self.process.stdout:
-                sample = parse_gpu_sample(line)
-                if sample:
-                    self.samples.append(sample)
-
-        self.reader = threading.Thread(target=read_samples, daemon=True)
-        self.reader.start()
-
-    def stop(self) -> None:
-        if self.process and self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=3)
-        if self.reader:
-            self.reader.join(timeout=3)
-
-    def summary(self) -> dict:
-        util = [x["utilization_gpu_pct"] for x in self.samples]
-        used = [x["memory_used_mib"] for x in self.samples]
-        total = [x["memory_total_mib"] for x in self.samples]
-        return {
-            "sample_count": len(self.samples),
-            "sampling_error": self.error,
-            "gpu_utilization_avg_pct": round(statistics.mean(util), 1) if util else None,
-            "gpu_utilization_max_pct": max(util) if util else None,
-            "host_vram_start_used_mib": used[0] if used else None,
-            "host_vram_peak_used_mib": max(used) if used else None,
-            "host_vram_end_used_mib": used[-1] if used else None,
-            "vram_total_mib": max(total) if total else None,
-        }
 
 
 def http_request(url: str, *, method: str = "GET", body: bytes | None = None,
