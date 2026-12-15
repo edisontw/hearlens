@@ -277,6 +277,7 @@ try {
       "access-control-allow-origin": origin,
       "access-control-allow-methods": "GET, POST, OPTIONS",
       "access-control-allow-headers": "content-type",
+      "access-control-expose-headers": "x-edison-transient, x-edison-task-id",
       vary: "Origin",
     };
     await edisonPage.route("**/*", async route => {
@@ -297,19 +298,24 @@ try {
         return route.fulfill({ status: 204, headers: serviceHeaders });
       }
       if (pathname === "/health") {
-        return route.fulfill({ status: 200, contentType: "application/json", headers: serviceHeaders, body: "{}" });
+        return route.fulfill({ status: 200, contentType: "application/json", headers: serviceHeaders,
+          body: JSON.stringify({ capabilities: { transient_transcription: {
+            available: true, purged_before_response: true, crash_recovery: true,
+          } } }) });
       }
       if (pathname === "/api/v1/asr/status") {
         return route.fulfill({ status: 200, contentType: "application/json", headers: serviceHeaders,
           body: JSON.stringify({ status: "available", active_model_id: "breeze-asr-26-q5" }) });
       }
       if (pathname === "/v1/audio/transcriptions" && request.method() === "POST") {
+        assert.match(request.postData() ?? "", /name="transient"\r\n\r\ntrue/);
         transcriptionRequests += 1;
         if (transcriptionRequests === 1) {
           return route.fulfill({ status: 503, contentType: "application/json", headers: serviceHeaders,
             body: JSON.stringify({ detail: "Edison 本機服務正在重新啟動" }) });
         }
-        return route.fulfill({ status: 200, contentType: "application/json", headers: serviceHeaders,
+        return route.fulfill({ status: 200, contentType: "application/json",
+          headers: { ...serviceHeaders, "x-edison-transient": "true" },
           body: JSON.stringify({ text: "Edison 恢復後的新字幕", duration: 1,
             segments: [{ start: 0, end: 1, text: "Edison 恢復後的新字幕" }] }) });
       }
