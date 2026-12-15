@@ -72,6 +72,9 @@ The live browser runner requires an existing Playwright Node package and browser
 
 Proposed engineering gates (not measured): warm RTF < 0.5; median CER <= 15% and key-field accuracy >= 95% across an expanded held-out set; first partial P95 <= 1.5 s and final P95 <= 2.5 s after endpoint, in a separately defined paced streaming test. No gate changes after viewing results. No clinical claims. A failed gate triggers investigation, not automatic production promotion.
 
+## Controlled browser chunk-size A/B
+
+Run tools/edison-live-acceptance.mjs --play-seconds 45.5539583333 --model whisper-large-v3-turbo --max-segment-seconds 1.0 --report "$env:TEMP/hearlens-asr-1s.json" to serve a test-only provider copy with the maximum VAD speech chunk changed in memory. The checked-in browser module and production default stay at 2.5 seconds. The runner fails closed if the source marker is missing, duplicated, or has changed from the known 2.5-second default. The report records the override. Compare identical full-fixture runs and preserve each receipt; one run is exploratory and cannot establish P95.
 ## CI and security
 
 Run both Python self-tests with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.

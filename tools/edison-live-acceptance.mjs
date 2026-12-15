@@ -10,6 +10,7 @@ import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyProviderEvents } from "./asr-lab/provider-event-metrics.mjs";
 import { scoreBenchmarkReport, scrubBenchmarkScore } from "./score-benchmark-report.mjs";
+import { applyMaxSegmentSecondsOverride, DEFAULT_MAX_SEGMENT_SECONDS } from "./asr-lab/acceptance-overrides.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -22,6 +23,7 @@ const argValue = name => {
 const FIXTURE_PATH = resolve(REPO_ROOT, argValue("--audio") || "testdata/audio/hearlens-zh-tw-regression-v2.wav");
 const BENCHMARK_PATH = resolve(REPO_ROOT, "testdata/benchmark/zh-tw-regression-v2.json");
 const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
+const MAX_SEGMENT_SECONDS = Number(argValue("--max-segment-seconds") || DEFAULT_MAX_SEGMENT_SECONDS);
 const MODEL = argValue("--model") || "whisper-large-v3-turbo";
 const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
@@ -47,6 +49,9 @@ const MODEL_ENGINES = new Map([
   ["breeze-asr-26-q5", "crispasr"],
 ]);
 if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-supported HearLens model");
+if (!Number.isFinite(MAX_SEGMENT_SECONDS) || MAX_SEGMENT_SECONDS < 0.5 || MAX_SEGMENT_SECONDS > DEFAULT_MAX_SEGMENT_SECONDS) {
+  throw new Error("--max-segment-seconds must be between 0.5 and 2.5");
+}
 if (!Number.isFinite(INPUT_SCALE) || INPUT_SCALE <= 0 || INPUT_SCALE > 2) {
   throw new Error("--input-scale must be greater than 0 and no more than 2");
 }
@@ -150,7 +155,10 @@ async function main() {
         response.writeHead(404).end();
         return;
       }
-      const body = await readFile(file.path);
+      let body = await readFile(file.path);
+      if (url.pathname === "/stt/providers/edison-local-asr.mjs") {
+        body = Buffer.from(applyMaxSegmentSecondsOverride(body.toString("utf8"), MAX_SEGMENT_SECONDS));
+      }
       response.writeHead(200, {
         "Content-Type": file.type,
         "Content-Length": body.length,
@@ -586,6 +594,7 @@ async function main() {
       evidence: "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
       build: readBuildMetadata(),
       browser: { engine: "chromium", version: browser.version(), executableSource: BROWSER_EXECUTABLE ? "configured" : "playwright-managed" },
+      harnessOverrides: { maxSegmentSeconds: MAX_SEGMENT_SECONDS, servedSourcePatchedInMemory: MAX_SEGMENT_SECONDS !== DEFAULT_MAX_SEGMENT_SECONDS },
       origin: ORIGIN,
       externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
       edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
