@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { classifyProviderEvents } from "./asr-lab/provider-event-metrics.mjs";
 import { scoreBenchmarkReport, scrubBenchmarkScore } from "./score-benchmark-report.mjs";
 import { applyMaxSegmentSecondsOverride, DEFAULT_MAX_SEGMENT_SECONDS } from "./asr-lab/acceptance-overrides.mjs";
+import { summarizeWarmWorkerRtf } from "./asr-lab/worker-rtf.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -632,6 +633,7 @@ async function main() {
         handlerWaitMs: summarize(uiResults.requests.map(item => item.handlerWaitMs).filter(Number.isFinite)),
         pipelineStageMs: Object.fromEntries(Object.entries(stages).map(([name, values]) => [name, summarize(values)])),
         modelCache: { coldLoads: modelColdLoads, warmRequests: modelWarmRequests },
+        warmWorkerRtf: summarizeWarmWorkerRtf(uiResults.requests),
         clientPendingSegments: {
           samples: pendingDepths.length,
           max: pendingDepths.length ? Math.max(...pendingDepths) : null,

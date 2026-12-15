@@ -1,0 +1,132 @@
+{
+  "round": 15,
+  "date": "2026-12-15",
+  "status": "FAIL",
+  "builds": {
+    "hearlensHead": "18854dd5223b4f3d9a4cecc8e9ba7bef4196bca3",
+    "edisonSource": "6a6f7b62d697455dd87a608ca540519e83eaffb5"
+  },
+  "model": {
+    "id": "whisper-large-v3-turbo",
+    "engine": "faster-whisper",
+    "device": "cuda",
+    "computeType": "float16",
+    "coldModelLoadMs": 1620.7,
+    "cudaVerification": "worker requests device=cuda, checks CUDA device availability, and fails unless loaded model device and compute type match"
+  },
+  "browser": {
+    "engine": "chromium",
+    "version": "158.0.8127.108"
+  },
+  "fixture": {
+    "id": "zh-tw-regression-v2",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "durationSeconds": 45.5539583333,
+    "provenance": "undocumented"
+  },
+  "design": {
+    "kind": "single full-fixture browser E2E",
+    "virtualMicrophone": true,
+    "maxSegmentSeconds": 2,
+    "successfulApiResponses": 23,
+    "failedApiResponses": 0,
+    "streamingTextPreviewEvents": 0
+  },
+  "scores": {
+    "cer": {
+      "edits": 76,
+      "referenceCharacters": 188,
+      "value": 0.40425531914893614
+    },
+    "keyInformation": {
+      "matched": 5,
+      "total": 6,
+      "accuracy": 0.8333333333333334
+    },
+    "utteranceCoverage": {
+      "matched": 4,
+      "total": 9,
+      "accuracy": 0.4444444444444444
+    }
+  },
+  "latency": {
+    "fixtureActivityToFirstCaptionMs": 5518.8,
+    "lastFixtureActivityToFinalCaptionMs": 1434.2,
+    "firstRequestMs": 2107.1,
+    "workerInferenceMs": {
+      "median": 311.2,
+      "p95": 528,
+      "max": 699.6
+    },
+    "workerModelLoadMs": {
+      "cold": 1620.7
+    }
+  },
+  "warmWorkerRtf": {
+    "status": "MEASURED",
+    "aggregate": 0.1741,
+    "warmRequests": 22,
+    "coldRequests": 1,
+    "totalDecodedRequestAudioSeconds": 46.524,
+    "totalWarmWorkerInferenceMs": 8100.4,
+    "perRequest": {
+      "p50NearestRank": 0.1492,
+      "p95NearestRank": 0.2475,
+      "max": 0.26
+    },
+    "formula": "sum worker_inference_ms divided by sum decoded request audio seconds for model-cache-hit requests only",
+    "overlapPolicy": "overlapping/repeated request audio is counted once per request",
+    "gate": "PASS for this single fixture run; not an independent-sample P95"
+  },
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060",
+    "vramTotalMiB": 12288,
+    "beforeMiB": 677,
+    "sampledPeakMiB": 3170,
+    "sampledMinFreeMiB": 8944,
+    "utilizationPct": {
+      "median": 0,
+      "p95": 100,
+      "max": 100
+    },
+    "afterShutdownMiB": 672,
+    "afterShutdownUtilizationPct": 0
+  },
+  "transientApi": {
+    "cleanupConfirmed": 23,
+    "taskLookups404": 23,
+    "persistedTasks": 0,
+    "emergencyDeletes": 0,
+    "cloudRequests": 0
+  },
+  "postflight": {
+    "serviceStopped": true,
+    "listenerCount": 0,
+    "runtimeControlPresent": false,
+    "taskRows": 0,
+    "inputFiles": 0,
+    "jobFiles": 0,
+    "outputFiles": 0,
+    "serviceLogBytes": 0,
+    "gpuReturnedToBaseline": true
+  },
+  "privacy": {
+    "rawFixtureTemporaryDiskWriteDuringInference": true,
+    "rawFixtureFilesAfterRun": 0,
+    "captionOrReferenceTextStored": false,
+    "taskIdsStored": false,
+    "credentialsOrLocalPathsStored": false
+  },
+  "acceptance": {
+    "overall": "FAIL",
+    "accuracy": "FAIL",
+    "firstCaptionLatency": "FAIL",
+    "warmWorkerRtf": "PASS_SINGLE_RUN",
+    "transientCleanup": "PASS",
+    "cudaExecution": "PASS",
+    "browserE2e": "PASS",
+    "sixtyMinuteSoak": "NOT_TESTED",
+    "reconnect": "NOT_TESTED",
+    "concurrency": "NOT_TESTED"
+  }
+}
