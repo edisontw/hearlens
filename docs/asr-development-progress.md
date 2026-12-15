@@ -127,21 +127,36 @@ Receipt: [Round 16 compact model matrix](asr-development-results/2026-12-15-roun
 - RTX 3060: 672 MiB used at admission, 3,087 MiB sampled absolute peak, 12,288 MiB total. The runner commit was 55b6820; it was clean and verified CUDA.
 - Raw reports remain outside Git and are anchored by hashes in the compact [Round 17 receipt](asr-development-results/2026-12-15-round-17-beam-ab.json). The receipt contains only model/fixture hashes and aggregate metrics.
 
-The one-fixture result supports testing beam 1 in an isolated live service, but does not establish general accuracy or live caption latency. Keep the product default unchanged and PR #178 Draft; Taiwan-Mandarin CER remains over the 15% gate. Next: run the actual loopback Edison service and browser virtual-audio path with beam 1, verify first/final captions, transient cleanup, and teardown.
+The one-fixture result did not establish general accuracy or live caption latency. Round 18 exercised beam 1 through the real loopback/browser path; see the next section. Keep the product default unchanged and PR #178 Draft because quality and first-caption latency still fail.
+
+## Round 18 — live beam-1 browser / Edison E2E
+
+**Browser/API/GPU plumbing: PASS; ASR acceptance: FAIL.** This run used a real Chromium browser, a virtual microphone, the isolated loopback Edison API, and the CUDA worker. The fixed fixture's origin is undocumented; this is not human-speech validation.
+
+- A first launch was **BLOCKED** before service startup because the fresh DataRoot lacked the logs directory. No process or request was created. I initialized the empty directories listed by Edison setup without running its dependency installer, then retried once.
+- HearLens commit c956ba2; Edison source commit 6a6f7b6. For this test only, a one-line patch changed the isolated worker beam size from 5 to 1; patch SHA-256 is in the receipt. The official service stop ran, the patch was reversed, and the Edison worktree returned clean.
+- Playwright 1.56.0 with Edge Chromium 159.0.4402.55 played 46 seconds through a virtual microphone with a 2.0-second test segment setting. The worker required CUDA/FP16 and checks the actual loaded device and compute type; CTranslate2 saw one CUDA device.
+- **23/23** requests returned, all 23 final captions had timestamps, and 23 transient task IDs returned 404 after cleanup. No task rows or input/job/output files remained. No cloud requests. The disconnected endpoint failed closed. The 390 px mobile caption fit without horizontal overflow.
+- Quality: CER **39.89%** (75/188), key information **5/6**, utterance coverage **4/9** — quality targets **FAIL**. The live partial-preview path emitted **zero** text-bearing previews; 19 previews were skipped.
+- Latency: first request began **2,121 ms** after fixture activity; first caption appeared at **5,552 ms** (single-run fixture proxy, **FAIL** vs 1,500 ms). Final caption followed the last fixture activity by **1,888 ms** in one run; this is below 2,500 ms but does **not** establish P95.
+- Runtime: one cold model load, 22 warm requests; cold model load max **1,588 ms**; warm aggregate RTF **0.20** (PASS on this fixture), per-request warm RTF P95 **0.584**. Edison API request latency P95 **2,720 ms**. Sampled VRAM peak **3,171 / 12,288 MiB**; after official shutdown it returned to **665 MiB / 0%**.
+- The compact [Round 18 receipt](asr-development-results/2026-12-15-round-18-live-beam1.json) contains numeric evidence only. The full report remains outside Git and is anchored by its SHA-256 there.
+
+PR #178 remains Draft. Do not merge or change the product default: CER, key-information accuracy, first-caption latency, and text-bearing partial previews still fail. Next, investigate why first audio is submitted 2.1 seconds after fixture activity and why partial previews are skipped, then validate quality on a licensed held-out set before tuning further.
 
 ## Acceptance gates
 
 | Gate | Status | Current evidence |
 | --- | --- | --- |
-| Taiwan Mandarin CER <=15% | FAIL | Round 16 matched Turbo FP16 is 22.34% (42/188 edits); one fixture only. |
-| Key-information accuracy >=95% | FAIL (live) | Round 15 streaming was 83.33% (5/6); matched Round 16 full-file models were 100% (6/6). Keep the protocol distinction; one fixture only. |
-| First-caption latency P95 <=1.5 s | FAIL | Round 15 single-run proxy 5.519 s; prior fixture proxies were also above target. This is not a P95 population or physical speech-onset measure. |
-| Final-caption latency P95 <=2.5 s | FAIL | Round 15 single run 1.434 s; prior 2.0s runs ranged 1.477–3.117 s. Samples are too few to establish P95. |
-| Warm GPU RTF <0.5 | PASS (single fixture) | Round 15 streaming worker aggregate 0.1741; Round 16 matched Turbo FP16 warm max 0.0276 over three samples. Neither establishes 60-minute behavior. |
+| Taiwan Mandarin CER <=15% | FAIL | Round 18 live beam-1 fixture score is 39.89% (75/188); Round 16 full-file Turbo FP16 was 22.34%. Both are one undocumented-origin fixture. |
+| Key-information accuracy >=95% | FAIL (live) | Round 18 live beam-1 was 83.33% (5/6); matched Round 16 full-file models were 100% (6/6). Keep the protocol distinction; one fixture only. |
+| First-caption latency P95 <=1.5 s | FAIL | Round 18 single-run fixture proxy 5.552 s; first request began at 2.121 s. No P95 population or physical speech-onset measure. |
+| Final-caption latency P95 <=2.5 s | FAIL (P95 not established) | Round 18 one-run proxy was 1.888 s; prior 2.0s runs ranged 1.477–3.117 s. Samples are too few to establish P95. |
+| Warm GPU RTF <0.5 | PASS (single fixture) | Round 18 live warm aggregate 0.20 over 22 requests; per-request warm RTF P95 was 0.584. Round 16 offline Turbo FP16 warm max was 0.0276. No 60-minute evidence. |
 | 60-minute continuous run | NOT TESTED | No soak test. |
 | CUDA silently falling back to CPU | PASS (Faster-Whisper) | Round 15 worker and Round 16 benchmark explicitly verify the loaded CUDA device; Nemotron C API fallback counter is NOT INSTRUMENTED. |
 | Private audio not retained after test | PASS | Isolated DataRoot postflight found zero task rows and input/job/output files. Temporary writes during inference occurred. |
-| Automated browser E2E | PASS | Four full-fixture runs passed; no cloud requests; mobile layout and fail-closed checks passed. |
+| Automated browser E2E | PASS (flow) | Round 18 had 23/23 live requests, 23/23 transient deletions, mobile layout and fail-closed PASS; zero text-bearing partial previews remains a feature failure. |
 | Original regression checks | PASS at 5230681 | npm test 396/396 and 4/4 exact-head workflows passed at 5230681. The upcoming evidence-only commit still needs its own GitHub checks. |
 
 ## Failures and next actions
