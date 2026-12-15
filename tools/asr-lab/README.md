@@ -15,6 +15,8 @@ Use the existing known-good CUDA/CTranslate2 environment or a separate Python ve
 
 On Windows substitute a local absolute output path outside the checkout. The model must already be cached or use an explicit local model directory; only add --allow-download if authorized and needed. GPU absence or unsupported compute type fails explicitly, never silently falls back. For VAD A/B, add --vad and a different output path. Use identical audio, model revision and beam size when comparing compute modes. The current CPU implementation is not assumed to equal faster-whisper CPU; measure its existing API separately. Record model snapshot hashes and GPU/driver/VRAM telemetry in the subsequent host integration round.
 
+On Windows, the benchmark registers CUDA DLL folders already present under the selected Python environment's `site-packages/nvidia` tree and preloads its cuDNN 9 runtime, matching the Edison worker setup. Pass `--runtime-dll-dir <path>` for any additional existing runtime folder. The option never downloads or installs runtime files; a missing explicit directory fails before inference.
+
 The locked WAV is hash-verified. The current repository scorer computes strict CER, predeclared key-field accuracy and utterance coverage; runs include model load time, first inference and three warm timings. RTF = elapsed / audio duration. First yield is a full-file backend metric, NOT streaming first-caption latency; never report it as such. No performance claim is made by `--self-test`.
 
 The origin of the single fixed Taiwan-Mandarin regression WAV is not documented in the repository. Treat it as one controlled fixture only; it is not a held-out corpus or evidence of human-user performance. Keep synthetic, licensed public, and human-recorded corpora in separate result groups when the dataset inventory is expanded.
@@ -31,7 +33,7 @@ For an already-installed Edison CrispASR model using Vulkan, set `--expected-dev
 
 Run a separate service instance with the allowlisted `EDISON_ASR_COMPUTE_TYPE=int8_float16` setting for an INT8-FP16 A/B. Stop and restart the isolated service between compute types so the resident worker cannot reuse the previous model. Never send private recordings or a non-loopback URL through this runner. A service/API full-file response is still NOT a streaming caption-latency measurement.
 
-For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash and run metadata; it drops transcript text before writing.
+For an offline CPU/GPU comparison with the same Edison decode controls, `benchmark.py` accepts `--ffmpeg`, `--initial-prompt`, `--no-condition-on-previous-text`, `--vad`, and `--cpu-threads`. Use the existing local model path and no `--allow-download` flag. The report stores only score summaries, model-file hash, and run metadata; it drops transcript text before writing. Prompt/hotword text stays in memory and is represented only by a SHA-256 and character count in the receipt.
 
 ## Native cache-aware streaming candidate
 
@@ -70,8 +72,30 @@ The live browser runner requires an existing Playwright Node package and browser
 
 Proposed engineering gates (not measured): warm RTF < 0.5; median CER <= 15% and key-field accuracy >= 95% across an expanded held-out set; first partial P95 <= 1.5 s and final P95 <= 2.5 s after endpoint, in a separately defined paced streaming test. No gate changes after viewing results. No clinical claims. A failed gate triggers investigation, not automatic production promotion.
 
+## Controlled browser chunk-size A/B
+
+Run tools/edison-live-acceptance.mjs --play-seconds 45.5539583333 --model whisper-large-v3-turbo --max-segment-seconds 1.0 --report "$env:TEMP/hearlens-asr-1s.json" to serve a test-only provider copy with the maximum VAD speech chunk changed in memory. The checked-in browser module and production default stay at 2.5 seconds. The runner fails closed if the source marker is missing, duplicated, or has changed from the known 2.5-second default. The report records the override. Compare identical full-fixture runs and preserve each receipt; one run is exploratory and cannot establish P95.
+## Browser worker RTF
+
+The live acceptance receipt reports `edisonApi.warmWorkerRtf` from successful API response metadata. The aggregate is total `worker_inference_ms` divided by total decoded request audio seconds for model-cache-hit requests only; overlapping or repeated request audio counts once per request. Cold model load remains separate. Per-request warm RTF includes nearest-rank P50/P95/max. Missing warm timing makes the status `INCOMPLETE` and withholds the aggregate; no warm requests is `NOT_MEASURED`. This worker metric does not measure end-to-end caption latency.
+
 ## CI and security
 
-Run both Python self-tests with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
+Run all four Python ASR Lab self-tests and the focused Node checks with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.
 
 Measured results and explicit PASS / FAIL / BLOCKED / NOT TESTED states are maintained in [the ASR development log](../../docs/ASR_DEVELOPMENT_LOG.md).
+
+
+## Independent Common Voice corpus evaluation
+
+benchmark_corpus.py reads an existing extracted Mozilla Common Voice Scripted Speech 28.0 Chinese (Taiwan) corpus in place. It validates the official train/dev/test TSV layout and confirms speaker IDs do not cross the three partitions in memory. Score dev during tuning and keep test held out. Deterministic limited runs are speaker-balanced. The runner disables model downloads, requires the requested CUDA device and precision to match the loaded model, and writes aggregate CER/latency/RTF/GPU metadata only. It does not copy audio or persist per-utterance text or speaker identifiers. Prompt/hotword content is used in memory and only its SHA-256 and character count are recorded. This is read-speech evidence, not spontaneous conversation or older-adult acceptance.
+
+Example, after the dataset is already available locally:
+
+    python tools/asr-lab/benchmark_corpus.py --dataset-root "D:\AIData\datasets\common-voice\cv-corpus-28.0-2026-12-04\zh-TW" --split dev --model "D:\AI\Models\faster-whisper-large-v3-turbo" --device cuda --compute-type float16 --beam-size 5 --no-condition-on-previous-text --limit 256 --out "D:\AIData\benchmarks\hearlens-asr\cv28-dev-turbo-fp16.json"
+
+Run the independent held-out split only after development choices are frozen:
+
+    python tools/asr-lab/benchmark_corpus.py --dataset-root "D:\AIData\datasets\common-voice\cv-corpus-28.0-2026-12-04\zh-TW" --split test --model "D:\AI\Models\faster-whisper-large-v3-turbo" --device cuda --compute-type float16 --beam-size 5 --no-condition-on-previous-text --out "D:\AIData\benchmarks\hearlens-asr\cv28-test-turbo-fp16.json"
+
+Keep the archive and extracted clips outside Git and follow the dataset's published use restrictions. Only publish sanitized aggregate receipts.

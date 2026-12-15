@@ -1,0 +1,267 @@
+{
+  "schema": "hearlens-asr-result-v1",
+  "date": "2026-12-15",
+  "round": 16,
+  "title": "RTX 3060 same-fixture model matrix with Edison-matched decoder settings",
+  "execution_status": "PASS",
+  "acceptance_status": "FAIL",
+  "fixture": {
+    "source_id": "zh-tw-regression-v2",
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "duration_s": 45.553958333333334,
+    "origin_status": "UNDOCUMENTED; one controlled fixture, not held-out"
+  },
+  "environment": {
+    "os": "Windows 11 x64",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "driver_version": "610.88",
+    "vram_total_mib": 12288,
+    "faster_whisper": "1.2.1",
+    "ctranslate2": "4.6.2",
+    "ffmpeg": "9.1",
+    "cuda_device_count": 1,
+    "runner_commit": "5230681e91194d5598c8fdc604675731c467b18d",
+    "runner_dirty": false
+  },
+  "decode_settings": {
+    "task": "transcribe",
+    "language": "zh",
+    "beam_size": 5,
+    "temperature": 0,
+    "vad_filter": true,
+    "condition_on_previous_text": false,
+    "initial_prompt": "以下是臺灣繁體中文的語音逐字稿。",
+    "word_timestamps": false,
+    "decode": "FFmpeg to mono 16 kHz PCM"
+  },
+  "models": {
+    "turbo": {
+      "id": "faster-whisper-large-v3-turbo",
+      "format": "CTranslate2",
+      "license": "MIT",
+      "artifact_sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+      "upstream_revision": "NOT RECORDED; local artifact SHA-256 pinned"
+    },
+    "large_v3": {
+      "id": "Systran/faster-whisper-large-v3",
+      "format": "CTranslate2",
+      "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+      "license": "MIT",
+      "model_bin_size_bytes": 3087284237,
+      "model_bin_sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+      "model_card_url": "https://huggingface.co/Systran/faster-whisper-large-v3/tree/edaa852ec7e145841d8ffdb056a99866b5f0a478"
+    }
+  },
+  "measurement_definition": {
+    "runs_per_mode": 4,
+    "cold_runs": 1,
+    "warm_runs": 3,
+    "rtf": "inference elapsed seconds divided by full input audio duration",
+    "warm_summary": "maximum of three warm samples; nearest-rank P95 at n=3, exploratory only",
+    "first_segment_yield": "offline full-file segment timing, not streaming first-caption latency",
+    "vram": "sampled absolute host VRAM peak, includes 672 MiB idle baseline"
+  },
+  "results": [
+    {
+      "model": "faster-whisper-large-v3-turbo",
+      "device": "cpu",
+      "compute_type": "int8",
+      "cpu_threads": 6,
+      "model_load_s": 2.168047,
+      "first_inference_s": 10.17674,
+      "first_full_file_segment_yield_s": 5.455927,
+      "warm_rtf_samples": [
+        0.220398,
+        0.221021,
+        0.223826
+      ],
+      "warm_rtf_max_of_3": 0.223826,
+      "raw_cer": {
+        "value": 0.22872340425531915,
+        "edits": 43,
+        "reference_characters": 188
+      },
+      "key_information": {
+        "matched": 6,
+        "total": 6,
+        "accuracy": 1
+      },
+      "utterance_coverage": {
+        "matched": 5,
+        "total": 9,
+        "accuracy": 0.555556
+      },
+      "sampled_absolute_vram_peak_mib": 672
+    },
+    {
+      "model": "faster-whisper-large-v3-turbo",
+      "device": "cuda",
+      "compute_type": "float16",
+      "model_load_s": 1.343903,
+      "first_inference_s": 1.628219,
+      "first_full_file_segment_yield_s": 1.098024,
+      "warm_rtf_samples": [
+        0.027459,
+        0.027555,
+        0.027575
+      ],
+      "warm_rtf_max_of_3": 0.027575,
+      "raw_cer": {
+        "value": 0.22340425531914893,
+        "edits": 42,
+        "reference_characters": 188
+      },
+      "key_information": {
+        "matched": 6,
+        "total": 6,
+        "accuracy": 1
+      },
+      "utterance_coverage": {
+        "matched": 5,
+        "total": 9,
+        "accuracy": 0.555556
+      },
+      "sampled_absolute_vram_peak_mib": 3087,
+      "actual_device": "cuda"
+    },
+    {
+      "model": "faster-whisper-large-v3-turbo",
+      "device": "cuda",
+      "compute_type": "int8_float16",
+      "model_load_s": 2.212446,
+      "first_inference_s": 1.608811,
+      "first_full_file_segment_yield_s": 1.11307,
+      "warm_rtf_samples": [
+        0.025977,
+        0.026068,
+        0.02609
+      ],
+      "warm_rtf_max_of_3": 0.02609,
+      "raw_cer": {
+        "value": 0.22872340425531915,
+        "edits": 43,
+        "reference_characters": 188
+      },
+      "key_information": {
+        "matched": 6,
+        "total": 6,
+        "accuracy": 1
+      },
+      "utterance_coverage": {
+        "matched": 5,
+        "total": 9,
+        "accuracy": 0.555556
+      },
+      "sampled_absolute_vram_peak_mib": 2095,
+      "actual_device": "cuda"
+    },
+    {
+      "model": "faster-whisper-large-v3",
+      "device": "cuda",
+      "compute_type": "float16",
+      "model_load_s": 2.484967,
+      "first_inference_s": 4.038157,
+      "first_full_file_segment_yield_s": 2.503223,
+      "warm_rtf_samples": [
+        0.080979,
+        0.081076,
+        0.083211
+      ],
+      "warm_rtf_max_of_3": 0.083211,
+      "raw_cer": {
+        "value": 0.23404255319148937,
+        "edits": 44,
+        "reference_characters": 188
+      },
+      "key_information": {
+        "matched": 6,
+        "total": 6,
+        "accuracy": 1
+      },
+      "utterance_coverage": {
+        "matched": 5,
+        "total": 9,
+        "accuracy": 0.555556
+      },
+      "sampled_absolute_vram_peak_mib": 4911,
+      "actual_device": "cuda"
+    },
+    {
+      "model": "faster-whisper-large-v3",
+      "device": "cuda",
+      "compute_type": "int8_float16",
+      "model_load_s": 4.023638,
+      "first_inference_s": 4.047449,
+      "first_full_file_segment_yield_s": 2.536614,
+      "warm_rtf_samples": [
+        0.079995,
+        0.080186,
+        0.080594
+      ],
+      "warm_rtf_max_of_3": 0.080594,
+      "raw_cer": {
+        "value": 0.23404255319148937,
+        "edits": 44,
+        "reference_characters": 188
+      },
+      "key_information": {
+        "matched": 6,
+        "total": 6,
+        "accuracy": 1
+      },
+      "utterance_coverage": {
+        "matched": 5,
+        "total": 9,
+        "accuracy": 0.555556
+      },
+      "sampled_absolute_vram_peak_mib": 2959,
+      "actual_device": "cuda"
+    }
+  ],
+  "comparison": {
+    "selected_candidate_for_next_round": "faster-whisper-large-v3-turbo FP16 (opt-in test candidate only; not production acceptance)",
+    "turbo_fp16_vs_matched_cpu_warm_rtf_speedup": 8.115,
+    "large_v3_fp16_vs_turbo_fp16_warm_rtf_ratio": 3.017,
+    "best_fixed_fixture_raw_cer": 0.22340425531914893,
+    "quality_target_met": false
+  },
+  "decoder_diagnostic": {
+    "nonmatching_turbo_fp16_cer": 0.3829787234042553,
+    "nonmatching_key_information": {
+      "matched": 4,
+      "total": 6,
+      "accuracy": 0.6666666666666666
+    },
+    "nonmatching_utterance_coverage": {
+      "matched": 0,
+      "total": 9,
+      "accuracy": 0
+    },
+    "reason": "Earlier direct runs enabled previous-text conditioning and omitted the Edison Taiwan Mandarin prompt. VAD-only did not resolve the mismatch. The nonmatching run is excluded from model selection; the Edison-matched settings produced the results in the matrix."
+  },
+  "acceptance_gates": {
+    "raw_taiwan_mandarin_cer_le_0_15": "FAIL",
+    "key_information_ge_0_95": "PASS_ON_THIS_OFFLINE_FIXTURE",
+    "utterance_coverage": "5/9 on all matched model modes; no acceptance threshold defined",
+    "warm_gpu_rtf_lt_0_5": "PASS_ON_THIS_OFFLINE_FIXTURE",
+    "first_caption_latency_p95_le_1_5s": "NOT TESTED",
+    "final_caption_latency_p95_le_2_5s": "NOT TESTED",
+    "continuous_60_minutes": "NOT TESTED",
+    "current_edison_cpu_api_route": "NOT TESTED",
+    "independent_held_out_corpus": "NOT TESTED",
+    "cuda_silent_fallback": "PASS_FOR_FASTER_WHISPER; explicit device check and telemetry"
+  },
+  "harness_notes": {
+    "first_invocation": "FAILED before inference because FFmpeg was unavailable on PATH; passing the verified installed FFmpeg 9.1 executable fixed the run.",
+    "result_storage": "Raw reports are sanitized and remain outside Git; compact receipt contains no transcript text or host-local paths.",
+    "user_supplied_live_recording_used": false,
+    "fixture_origin": "UNDOCUMENTED"
+  },
+  "raw_report_sha256": {
+    "turbo-cpu-int8-edison-decode": "c5a3a6ea52c277ae37af9a72a83d6d54c4bd6dccaf79939d86a9fa6103ea75cd",
+    "turbo-cuda-fp16-edison-decode": "b1595f6c1295da20b843ee4648ec1a2cc78e9cf3100332313a24c468ff9a5782",
+    "turbo-cuda-int8-fp16-edison-decode": "932e116e9f05750063e73aea362fa1828bb0c83acc84c92c38acee34f1e68cea",
+    "large-v3-cuda-fp16-edison-decode": "31523bbca55db57c87628c81aef789c4f92b1bf195f0eedd239c19bc60cda59a",
+    "large-v3-cuda-int8-fp16-edison-decode": "2df04c3ea1872414978bb9f861beb1d50b1cdcd96789dd920a4f2295c2d7b167"
+  }
+}

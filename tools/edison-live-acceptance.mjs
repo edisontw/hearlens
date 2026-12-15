@@ -8,6 +8,9 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scoreBenchmarkReport, scrubBenchmarkScore } from "./score-benchmark-report.mjs";
+import { applyMaxSegmentSecondsOverride, DEFAULT_MAX_SEGMENT_SECONDS } from "./asr-lab/acceptance-overrides.mjs";
+import { summarizeWarmWorkerRtf } from "./asr-lab/worker-rtf.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -18,7 +21,9 @@ const argValue = name => {
   return index >= 0 ? process.argv[index + 1] : undefined;
 };
 const FIXTURE_PATH = resolve(REPO_ROOT, argValue("--audio") || "testdata/audio/hearlens-zh-tw-regression-v2.wav");
+const BENCHMARK_PATH = resolve(REPO_ROOT, "testdata/benchmark/zh-tw-regression-v2.json");
 const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
+const MAX_SEGMENT_SECONDS = Number(argValue("--max-segment-seconds") || DEFAULT_MAX_SEGMENT_SECONDS);
 const MODEL = argValue("--model") || "whisper-large-v3-turbo";
 const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
@@ -44,6 +49,9 @@ const MODEL_ENGINES = new Map([
   ["breeze-asr-26-q5", "crispasr"],
 ]);
 if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-supported HearLens model");
+if (!Number.isFinite(MAX_SEGMENT_SECONDS) || MAX_SEGMENT_SECONDS < 0.5 || MAX_SEGMENT_SECONDS > DEFAULT_MAX_SEGMENT_SECONDS) {
+  throw new Error("--max-segment-seconds must be between 0.5 and 2.5");
+}
 if (!Number.isFinite(INPUT_SCALE) || INPUT_SCALE <= 0 || INPUT_SCALE > 2) {
   throw new Error("--input-scale must be greater than 0 and no more than 2");
 }
@@ -131,6 +139,7 @@ async function readWebFile(pathname) {
 async function main() {
   const fixture = await readFile(FIXTURE_PATH);
   const fixtureSha256 = createHash("sha256").update(fixture).digest("hex");
+  const benchmark = JSON.parse(await readFile(BENCHMARK_PATH, "utf8"));
   const taskIds = new Set();
   let report;
   const server = createServer(async (request, response) => {
@@ -145,7 +154,10 @@ async function main() {
         response.writeHead(404).end();
         return;
       }
-      const body = await readFile(file.path);
+      let body = await readFile(file.path);
+      if (url.pathname === "/stt/providers/edison-local-asr.mjs") {
+        body = Buffer.from(applyMaxSegmentSecondsOverride(body.toString("utf8"), MAX_SEGMENT_SECONDS));
+      }
       response.writeHead(200, {
         "Content-Type": file.type,
         "Content-Length": body.length,
@@ -440,9 +452,18 @@ async function main() {
     const reviewMeta = await primaryPage.locator("#recall-meta").innerText();
     const reviewCounts = reviewMeta.match(/顯示\s+(\d+)\s*\/\s*(\d+)\s*段已確認字幕/);
     const confirmedTotal = reviewCounts ? Number(reviewCounts[2]) : subtitleRows;
+    const confirmedTranscriptRows = await primaryPage.locator("#recall-list .recall-item-text").allTextContents();
+    assert.equal(confirmedTranscriptRows.length, subtitleRows,
+      "each confirmed subtitle row must provide one in-memory scoring segment");
     assert.ok(subtitleRows > 0, "confirmed subtitles must appear in the transcript review UI");
     assert.ok(timestampLabels.length > 0 && timestampLabels.every(label => label.trim()),
       "each reviewed subtitle must retain a displayed time label");
+    const completeFixturePlayback = fixtureSha256 === benchmark.audioSha256 &&
+      PLAY_SECONDS >= uiResults.fixtureDurationSeconds - 0.25;
+    const transcriptScore = completeFixturePlayback
+      ? scrubBenchmarkScore(scoreBenchmarkReport(
+        { finalTranscript: confirmedTranscriptRows.join("") }, benchmark))
+      : null;
 
     const mobilePage = await context.newPage();
     await mobilePage.setViewportSize({ width: 390, height: 844 });
@@ -544,6 +565,7 @@ async function main() {
       evidence: "real Chromium UI + real loopback Edison API + selected local ASR model; synthetic virtual microphone fixture",
       build: readBuildMetadata(),
       browser: { engine: "chromium", version: browser.version(), executableSource: BROWSER_EXECUTABLE ? "configured" : "playwright-managed" },
+      harnessOverrides: { maxSegmentSeconds: MAX_SEGMENT_SECONDS, servedSourcePatchedInMemory: MAX_SEGMENT_SECONDS !== DEFAULT_MAX_SEGMENT_SECONDS },
       origin: ORIGIN,
       externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
       edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
@@ -554,6 +576,9 @@ async function main() {
         inputAmplitudeScale: INPUT_SCALE, activity: uiResults.fixtureActivity },
       e2eLatency,
       vadSegments: uiResults.requests.length,
+      transcriptScore: transcriptScore
+        ? { status: "SCORED", metrics: transcriptScore }
+        : { status: "NOT_SCORED", reason: "full locked-fixture playback is required for a full-reference comparison" },
       transcriptCharacters: uiResults.caption.length,
       vadInput: {
         samples: uiResults.inputLevels.length,
@@ -572,6 +597,7 @@ async function main() {
         handlerWaitMs: summarize(uiResults.requests.map(item => item.handlerWaitMs).filter(Number.isFinite)),
         pipelineStageMs: Object.fromEntries(Object.entries(stages).map(([name, values]) => [name, summarize(values)])),
         modelCache: { coldLoads: modelColdLoads, warmRequests: modelWarmRequests },
+        warmWorkerRtf: summarizeWarmWorkerRtf(uiResults.requests),
         clientPendingSegments: {
           samples: pendingDepths.length,
           max: pendingDepths.length ? Math.max(...pendingDepths) : null,

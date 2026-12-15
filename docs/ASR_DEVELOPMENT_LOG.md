@@ -1,5 +1,5 @@
 # HearLens × Edison ASR autonomous development log
-Updated 2026-12-15 (Asia/Taipei). HearLens PRs #172, #156, #173, #174 and #175 are merged; main is 34ccc7124d20f3d07a0772fdf0d2e24f4732b512. The sanitized Round 5 virtual-audio E2E report is included in main. Edison is clean at e7a16a1365c91ba1e902097b32f0023e2bc9ce65 on local branch codex/edison-local-asr-tts; Edison has no remote. MeetFlow PR #51 is merged at 1707994d6b25d5bac8d7741df087cf5769b34cbb, and its reviewed receipt-lifecycle runner result is already present in main. PR #150 remains a draft pending real Taigi checkpoint validation. No production service or assistive audio path was changed.
+Updated 2026-12-15 (Asia/Taipei). HearLens PRs #172–#177 are merged; main is 0dea44221af33da667b71802849b17168426b585. Edison is clean at 6af5d5aeb21abd96e5fb49a089389dee082b748c on local branch codex/edison-local-asr-tts; Edison has no remote. MeetFlow PR #51 is merged at 1707994d6b25d5bac8d7741df087cf5769b34cbb, and its reviewed receipt-lifecycle runner result is already present in main. PR #150 remains a draft pending real Taigi checkpoint validation. No production service or assistive audio path was changed.
 
 Status labels mean:
 
@@ -141,3 +141,109 @@ GPU host telemetry sampled up to **4,625 MiB / 12,288 MiB** and up to **100%** u
 Next, test incremental partial chunks and overlap to reduce the measured 2.57 s wait before the first Edison request, while keeping final segments and caption revisions stable. Preserve before/after results on the same fixture; this proxy cannot substitute for true speech-onset evaluation. Then cover disconnect/reconnect, concurrent users and a 60-minute soak, and build a license-checked held-out Taiwan-Mandarin set for raw and HearLens OpenCC display-normalized CER. MeetingFlow browser/canonical transcript acceptance remains open; defer translation and audio enhancement until streaming ASR is stable.
 
 **Edison intervention needed now:** none. A human acoustic acceptance will still be needed before making claims about microphone capture, real speakers, room noise or assistive hearing outcomes.
+
+## Round 8 — Qwen provisional partial-caption preview (2026-12-15)
+
+**PASS, repeated digital E2E:** HearLens candidate branch `codex/asr-live-partials-20261215`, based on main `0dea44221af33da667b71802849b17168426b585`, ran 20 Chrome 158 sessions with the fixed 12-second virtual-microphone fixture. The isolated Edison service ran Qwen3-ASR 1.7B Q8 through CrispASR configured for Vulkan device 0 on the RTX 3060; its isolated runtime log retained a Vulkan marker. One session was excluded as warmup; all 19 scored measurements were valid. Across all sessions, 158 inference requests comprised 58 provisional preview requests and 100 final VAD segments. Every request returned HTTP 200, all tasks were deleted and verified as 404, the disconnected-loopback check failed closed with zero cloud requests, and the 390 px viewport had no horizontal overflow. Client and Edison queue depth peaked at one.
+
+**FAIL, first provisional caption latency:** fixture-activity-to-first-preview P50/P95 was **2,824.8/2,949.5 ms**, above the 1,500 ms target. The first-caption metric was **2,824.8/2,949.6 ms**. Stage timings locate the delay on both sides of inference: activity-to-first-request P50/P95 **1,477.5/1,493.9 ms**, first-request-to-caption **1,338.3/1,468.3 ms**, and caption rendering after response **3.8/4.2 ms**. The preview is earlier than waiting for the prior VAD-final path, but the target remains unmet; this remains a fixture activity proxy, not physical speech onset.
+
+**PASS, final-caption fixture proxy only:** last-fixture-activity-to-last-final callback P50/P95 was **1,866.5/2,156.6 ms**, within the 2,500 ms comparison. The 19-sample nearest-rank P95 is the largest observation. GPU host sampling peaked at **4,699/12,288 MiB** and **100% utilization**. After official service shutdown, GPU use returned to **1,047 MiB / 0%**, port 8765 and runtime control were absent, the task database had **0 rows**, and isolated inputs/jobs/outputs had **0 files**. The 158 task deletions were each verified as 404.
+
+The first exploratory receipt counted every `segment-complete` event as a final segment. Before the repeated run, provider events gained an explicit `kind=partial-preview|final` marker and the acceptance runner now separates previews from final VAD segments; the earlier receipt stays only in the local benchmark folder and is not used as evidence. The committed repeat aggregate is sanitized: it contains session metrics and receipt hashes, not audio, transcript text, task IDs or machine-local paths. Its SHA-256 is `158463a35fafff1e565821c3c17dd539b43e655a6de52d7b78d0d40a25e21cf6` ([aggregate](asr-development-results/2026-12-15-round-08-qwen-partial-preview-repeat.json)).
+
+**NOT TESTED:** CER/key-information accuracy on this segmented browser run, engine-only or verified warm RTF, CPU comparison, 60-minute soak, reconnect, concurrent users, held-out voices and physical microphone acoustics. The 58 provisional calls add inference work; queue depth stayed bounded at one in this fixture but this is not multi-user capacity evidence. The existing fixed-clip Qwen score is not a substitute for segmented UI accuracy. HearLens `npm test` passed **386/386**; ASR Lab activity/repeat/event suites passed **10/10**; `node --check` and `git diff --check` passed.
+
+Next, test a true incremental or native-streaming route against this same fixture and expanded scored fixtures. The current adapter still waits about **1.49 s** from fixture activity to the first request and another **1.47 s** from that request to visible text at P95; reducing the preview threshold alone cannot remove both delays. Keep the 1.5/2.5 s gates unchanged, retain provisional/final separation, then test disconnect/reconnect, concurrent users and a 60-minute run once a candidate reaches the latency target. Do not treat the preview as verified transcription or change the default provider based on this result.
+
+## Round 9 — transient Edison retention contract and RTX 3060 revalidation (2026-12-15)
+
+The opt-in Edison provider now checks `/health` for `capabilities.transient_transcription.available` before uploading any audio, submits `transient=true`, and requires the `X-Edison-Transient: true` response marker. It fails closed without upload when capability negotiation fails, and rejects a nominally successful response that omits the marker. Edison implements cleanup before returning the transcription, plus startup/stop recovery for transient tasks; the default API mode remains durable for other clients. Audio is temporarily written during inference, so this contract reduces post-response persistence but does not mean zero disk writes or eliminate crash-before-recovery exposure.
+
+- **PASS:** Edison Stage 3 59/59; HearLens ASR Lab scorer self-test 4/4; Edison API benchmark self-test 8/8; HearLens `npm test` 388/388; `node --check` on the provider and E2E runner; privacy scan of all 21 sanitized repeat receipts found no transcript/text values, task-ID fields or 32-hex opaque IDs.
+- **PASS, RTX 3060 digital E2E cleanup:** Qwen3-ASR-1.7B-Q8 through CrispASR/Vulkan, 20 Chromium virtual-microphone sessions with one warmup excluded. All 157 repeat-set requests returned the transient marker and each task GET returned 404; zero unexpected persisted tasks, emergency deletes or cloud calls. After the official isolated Edison stop, no test listener, task or input/job/output file remained and GPU memory returned to the 1,047 MiB idle baseline. Peak sampled use was 4,620 MiB.
+- **FAIL, first-caption/preview latency proxy:** first caption P50/P95 **2,837.9/2,993.6 ms** and first partial P50/P95 **2,837.9/2,993.5 ms**, above the unchanged **1,500 ms** P95 target. **PASS, final-caption fixture proxy only:** P50/P95 **1,921.0/2,155.7 ms**, below **2,500 ms**. Fixture activity is not physical speech onset or human utterance end.
+- **NOT TESTED:** segmented-run CER/key-information accuracy, CPU baseline comparison, cold model-load timing and verified warm RTF, disconnect/reconnect, concurrent sessions, 60-minute soak, held-out licensed human speech, physical microphone acoustics, or MeetingFlow browser/canonical transcript/minutes. CrispASR does not expose the engine load/cache measurements needed to claim these values.
+
+Repeat aggregate SHA-256: `6128c13cdd923de6b41b16fedfb30e4479b213f41fd9e7c773a204c03ff62bc3`. The sanitized local receipt set has 20 sessions plus one aggregate; none of the audio, transcript text or task IDs is committed. The HearLens candidate remains opt-in and PR #178 remains draft because the first-caption gate fails. Next work is to reduce end-to-end preview latency and then add reconnect, concurrency and soak coverage without relaxing the acceptance thresholds.
+
+The first hosted Chromium run after the provider update failed because `tools/test-caption-start-cancel-browser.mjs` still returned an empty Edison health document and an unmarked success response. The provider correctly failed closed before creating an audio processor. The test fixture now advertises transient capability, asserts the submitted `transient=true` field, and marks its successful response. All three Chromium static UI scripts passed locally when run with the workflow's canonical audiogram-module staging step; the corrected test was subsequently confirmed against the existing Playwright 1.56 installation.
+
+## Round 10 — direct large-v3-turbo CPU/CUDA comparison (2026-12-15)
+
+The ASR Lab now auto-registers the existing Python environment's NVIDIA DLL folders and preloads cuDNN 9 using the same procedure as the Edison worker. The first direct CUDA attempt exposed that the DLL folders were not on the loader path; no model downloaded and that CUDA attempt did not begin inference. The corrected runner passed its runtime-DLL test. Direct benchmark receipts now contain host GPU VRAM/utilization samples and metric-only scoring; recognized/reference text is removed before JSON output.
+
+- **PASS:** direct CTranslate2 benchmark self-tests **7/7**; Edison API benchmark self-tests **8/8**. Three final receipts were generated with a clean runner commit `54f786a58830601b6ad402836bf86518d2a499b1` (`runner_dirty=false`). The same existing large-v3-turbo model was used for every mode; model.bin SHA-256 is `e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da`. Existing Python 3.12.16, faster-whisper 1.2.1, CTranslate2 4.6.2 and FFmpeg 9.1 were reused; no download or install occurred.
+- **Method:** identical 45.55-second fixed WAV (SHA-256 `cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da`), Traditional Taiwan-Mandarin prompt matching the Edison worker, beam 5, VAD enabled, and previous-text conditioning disabled. CPU used CTranslate2 INT8 with 6 threads. Each mode measured model load, first inference, three warm inferences, first yielded segment, CER, key fields and utterance coverage.
+- **CPU INT8:** load **2.063 s**, first inference **9.875 s**, warm median **9.956 s**, warm RTF **0.2186**, first yielded segment **5.291 s**, CER **22.87%**, key fields **100%**, utterance coverage **5/9 (55.6%)**. The 205 host samples observed no GPU use above the 1,047 MiB baseline.
+- **RTX 3060 FP16:** actual device verified as CUDA; load **1.347 s**, first inference **1.622 s**, warm median **1.257 s**, warm RTF **0.0276**, first yielded segment **1.093 s**, CER **22.34%**, key fields **100%**, coverage **5/9**. Host VRAM sampled peak **3,461/12,288 MiB**, GPU utilization peak **100%**.
+- **RTX 3060 INT8-FP16:** actual device verified as CUDA; load **2.193 s**, first inference **1.549 s**, warm median **1.186 s**, warm RTF **0.0260**, first yielded segment **1.055 s**, CER **22.87%**, key fields **100%**, coverage **5/9**. Host VRAM sampled peak **2,469/12,288 MiB**, utilization peak **100%**. This mode used about 992 MiB less host VRAM at its sampled peak than FP16 and had a 5.6% lower warm median on this fixture, but loaded more slowly and scored 0.53 percentage points worse CER. Treat this one-fixture difference as a candidate tradeoff, not a general quality result.
+- **Quality gate: FAIL.** All modes exceed the unchanged **15% CER** target and omit **4/9** utterance anchors. Key-field accuracy meets the provisional 95% target. Warm RTF meets `<0.5` for this offline full-file test; it is not streaming RTF or caption latency.
+- **PASS, telemetry/privacy:** CPU and both CUDA receipts recorded host-level GPU telemetry; after each process exited the RTX 3060 returned to **1,047 MiB used / 0%**. A scan of the three final JSON receipts found no transcript, normalized text, matched-variant, or task-ID fields. Receipt SHA-256 values: CPU `0b5dd124299c004194226278e57485eff66432e07b476ee5f9d94e920c1d4014`; CUDA FP16 `236fb56cb1e44c0738ea38e0ed5122b3e8c27d06295d550cd9d3162453aa88d1`; CUDA INT8-FP16 `6956b06c0a5d0ca55bc04d70bd69f37a314b17d7b342c422b65cb5e2d6478f0a`.
+- **NOT TESTED:** separate Whisper large-v3 weights are absent and were not downloaded; this CTranslate2 CPU benchmark is not the existing Edison CPU API service; held-out licensed speech and human acoustic acceptance remain open. Round 11 records the Faster-Whisper HearLens/Edison browser integration and its single-run latency result. First-yield time here is a full-file backend metric, not speech onset.
+
+The planned isolated Edison API and HearLens browser integration was completed in Round 11. Its single-run first-caption fixture proxy was 6,285.1 ms and failed the unchanged 1.5-second target. Keep the model opt-in and PR #178 draft until first-caption latency and expanded-corpus quality gates pass.
+## Round 11 — Faster-Whisper browser integration (2026-12-15)
+
+**PASS, real loopback integration:** clean HearLens runner commit 1d814efe0a5cf150d3a5017057ddbfdbd3a476f9 drove headless Chromium 141 and a loopback-only Edison service at 127.0.0.1:8765, using the existing whisper-large-v3-turbo model with float16. The virtual microphone played 12 seconds from the fixed 45.554-second WAV (SHA-256 cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da). Edison returned five successful Faster-Whisper responses for five VAD segments; all five carried the transient confirmation and all five task lookups returned 404. The HearLens review UI held five confirmed timestamped rows and reached idle after stop. The 390 px view had no overflow and the disconnected endpoint failed closed with zero remote requests.
+
+**CUDA evidence:** the isolated Edison code commit was 6a6f7b62d697455dd87a608ca540519e83eaffb5, and its Faster-Whisper worker constructs WhisperModel with device="cuda" and the configured float16 compute type; this path has no automatic CPU retry. Round 10 independently verified CUDA for this same model. During this browser run, host-level telemetry rose from 743 MiB to a sampled peak of 3,157 MiB and 100% utilization (25 samples); after the official stop it returned to 737 MiB / 0%. The transcription response does not expose a per-request device field, so the evidence is the worker's explicit CUDA path plus concurrent host GPU telemetry, with the direct CUDA benchmark as corroboration.
+
+| Measure | Result | Evaluation |
+| --- | ---: | --- |
+| Fixture activity to first caption | 6,285.1 ms | **FAIL** vs 1,500 ms; one run, not a P95 population |
+| Fixture activity to first Edison request | 2,626.0 ms | VAD/chunk admission delay |
+| First request to first caption | 3,659.1 ms | Includes the cold request |
+| Cold model load, sampled from pipeline timing | 1,812.2 ms | One of five requests |
+| Worker inference, five-request P95 | 704.7 ms | Small sample |
+| API wall latency, five-request median / P95 | 1,324.1 / 3,654 ms | Small sample; P95 is the maximum here |
+| Last fixture activity to final caption | 1,906.3 ms | **PASS** vs 2,500 ms fixture proxy; one run |
+| Text-bearing partial previews | 0 | Four previews were skipped |
+
+The latency split points to both the roughly 2.6-second wait before the first request and the cold/model worker path; caption DOM rendering itself took 5.1 ms after the first response. Keep the acceptance thresholds unchanged and investigate incremental audio submission/model warmup before tuning UI rendering. The single run does not establish accuracy: the browser receipt intentionally keeps no caption text, so **CER and key-information accuracy are NOT TESTED**.
+
+**PASS, transient cleanup and teardown:** the sanitized browser receipt contains no exact transcript/text or task-ID fields. After the official Edison stop, listener count was zero, the task database had zero rows, and input/job/output file counts were all zero. The temporary environment junctions were removed only after confirming their targets; the existing base environment and build output were left intact. A metrics-only, sanitized report is committed at [2026-12-15-round-11-whisper-browser-e2e.json](asr-development-results/2026-12-15-round-11-whisper-browser-e2e.json); local source receipt SHA-256 is recorded there.
+
+**NOT TESTED:** held-out or licensed human-speech accuracy, CER/critical-information score, reconnect/recovery, multi-user load, 60-minute soak, physical microphone acoustics, or MeetingFlow browser/canonical transcript/minutes. Audio was temporarily written during inference despite cleanup-before-response.
+
+Next: reduce first-segment admission and cold-start cost, then rerun the same integrated flow with multiple sessions; preserve the 1.5/2.5-second thresholds. Keep PR #178 draft because first-caption latency still fails and the expanded-corpus quality gate remains open.
+
+## Cross-project checkpoint — MeetFlow loopback import API (2026-12-15)
+
+**PASS, API/database assertions only:** the adjacent MeetFlow loopback run created a synthetic HearLens export import with HTTP 201; revision readback returned 200; an incorrect meeting was rejected with 409; replaying the same source returned 200 and reused the original revision. SQLite showed one durable import and zero canonical segments. Source paragraph order and timestamps were retained, with offsets 0 and 2,750 ms; end times, speakers, and source revision were not invented. HearLens has no durable revision field, so the receipt records the revision as null.
+
+**Cleanup status:** the original postflight receipt remains **FAIL** because its immediate port-rebind check failed. A separate later observation found the port bindable with no TCP listener, all five test processes exited, and no test temporary directory left. This later observation supplements but does not overwrite the original receipt.
+
+The runner-only candidate tree from the other window is now local commit 48dab56e446400ef7a9351e720ccb8ca65dfb900, whose tree matches the validated candidate tree a1dec06ba903370f2c324a1855627d97cc036b90. Its checkout has no Git remote, so it has not been pushed or merged; two pre-existing documentation modifications were left untouched. Receipt hashes and the API/DB-only scope are recorded in [2026-12-15-meetflow-import-api.json](asr-development-results/2026-12-15-meetflow-import-api.json).
+
+**NOT TESTED:** browser UI, real audio or ASR, imported canonical transcript, and meeting minutes. This checkpoint is not a full MeetFlow integration acceptance.
+
+## Round 12 — Scored full-fixture Whisper browser E2E (2026-12-15)
+
+**PASS, full virtual-microphone flow and automatic scoring:** the clean HearLens runner commit e9ecc725174ce5ba891f9b3cd83c73bd15b39a92 played the full 45.554-second fixed WAV through headless Chromium 141 to an isolated loopback Edison instance and the existing whisper-large-v3-turbo / Faster-Whisper FP16 worker. Twenty VAD segments returned HTTP 200. The final-only review showed 20 confirmed timestamped caption rows; after stop the UI was idle. The 390 px layout fit without horizontal overflow and the disconnected loopback check failed closed with zero remote requests.
+
+The runner now scores the in-memory confirmed caption rows against the locked benchmark only when the played fixture SHA-256 and full duration match. It retains CER, key-field and utterance-coverage metrics, but removes caption/reference text, normalized text and matched variants before serializing the receipt. The receipt scan found none of those private fields.
+
+| Measure | Result | Evaluation |
+| --- | ---: | --- |
+| CER | 37 / 188 = **19.68%** | **FAIL** vs 15% |
+| Key information | 6 / 6 = **100%** | **PASS** on this fixture |
+| Utterance coverage | 5 / 9 = **55.6%** | 4 of 9 anchors missed |
+| Fixture activity to first caption | 6,087.3 ms | **FAIL** vs 1,500 ms; one run, not P95 |
+| Fixture activity to first request | 2,634.3 ms | Main pre-inference delay |
+| First request to first caption | 3,453.0 ms | Includes cold load and inference |
+| Cold model load | 1,567.7 ms | One cold request; 19 warm requests followed |
+| Warm worker inference | median 313.6 ms / P95 700.9 ms | 20 segment requests in one run |
+| Last fixture activity to final caption | 2,394.1 ms | Below 2,500 ms in this run; not P95 |
+| API wall latency | median 1,332.5 ms / P95 2,131.4 ms | 20 segment requests |
+| Text-bearing partial previews | 0 | 15 preview attempts were skipped |
+
+GPU host telemetry rose from 677 MiB to a sampled peak of 3,092 MiB and 100% utilization (78 samples). After the official Edison stop it returned to 672 MiB / 0%. The worker explicitly constructs WhisperModel with device="cuda" and verifies CUDA plus the selected compute type. The transcription response itself still does not include a per-task device field.
+
+**PASS, transient retention and teardown:** all 20 responses carried the transient confirmation and each task lookup returned 404; there were zero unexpected tasks or emergency deletes. After stop, listener count, database task rows, and input/job/output file counts were all zero. The browser receipt contains no recognized transcript text or task IDs. A metrics-only receipt is committed at [2026-12-15-round-12-whisper-browser-score.json](asr-development-results/2026-12-15-round-12-whisper-browser-score.json); its local source receipt SHA-256 is recorded there.
+
+The integrated CER (19.68%) is lower than the direct full-file Round 10 score, while key-field accuracy remains perfect on this fixture; coverage is still only 5/9. This is a single undocumented-origin fixture, not held-out human-speech evidence. The first-caption failure is mainly before the first request (2.63 seconds) plus the cold first request; DOM rendering after response was only 4.6 ms. Whisper is not in the current partial-preview model set, so this path shows final chunks and produces no text-bearing partial preview.
+
+**NOT TESTED:** held-out licensed corpus accuracy, physical microphone acoustics, reconnect/recovery, concurrent users, 60-minute operation, or MeetingFlow browser/canonical transcript/minutes. Audio is temporarily written during inference despite cleanup-before-response.
+
+Next: use the now-scored runner for a controlled VAD/chunk and warm-up A/B; retain the 1.5/2.5-second thresholds and do not merge PR #178 while first-caption latency and CER remain above target.

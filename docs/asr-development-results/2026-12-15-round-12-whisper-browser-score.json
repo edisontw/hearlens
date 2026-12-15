@@ -1,0 +1,130 @@
+{
+  "round": 12,
+  "date": "2026-12-15",
+  "scope": "full locked WAV, headless Chromium virtual microphone, real loopback Edison API and local Faster-Whisper inference",
+  "status": {
+    "browser_e2e": "PASS",
+    "full_fixture_score": "PASS",
+    "cer_15_percent_gate": "FAIL",
+    "key_information_95_percent_gate": "PASS on this fixture",
+    "first_caption_1_5_second_gate": "FAIL (single-run proxy, not P95)",
+    "final_caption_2_5_second_fixture_proxy": "PASS in one run; not a P95 claim",
+    "transient_cleanup": "PASS",
+    "mobile_layout": "PASS",
+    "disconnected_endpoint_fail_closed": "PASS"
+  },
+  "builds": {
+    "hearlens_commit": "e9ecc725174ce5ba891f9b3cd83c73bd15b39a92",
+    "hearlens_dirty": false,
+    "edison_commit": "6a6f7b62d697455dd87a608ca540519e83eaffb5",
+    "edison_dirty": false
+  },
+  "browser": {
+    "engine": "chromium",
+    "version": "141.0.7390.37",
+    "headless": true
+  },
+  "model": {
+    "id": "whisper-large-v3-turbo",
+    "engine": "faster-whisper",
+    "configured_compute_type": "float16",
+    "worker_device_path": "CUDA; worker constructs WhisperModel with device='cuda' and verifies its device/compute type",
+    "per_task_device_field_exposed_by_transcription_response": false
+  },
+  "fixture": {
+    "sha256": "cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da",
+    "source_duration_seconds": 45.553958333333334,
+    "played_seconds": 45.5539583333,
+    "score_source_id": "zh-tw-regression-v2",
+    "recording_provenance": "undocumented; fixed regression fixture, not independent held-out human evidence"
+  },
+  "transcript_score": {
+    "normalization": "shared HearLens benchmark scorer (NFKC, punctuation/space removal)",
+    "cer": {
+      "edits": 37,
+      "reference_characters": 188,
+      "value": 0.19680851063829788,
+      "percent": 19.68
+    },
+    "key_fields": {
+      "matched": 6,
+      "total": 6,
+      "accuracy": 1
+    },
+    "utterance_coverage": {
+      "matched": 5,
+      "total": 9,
+      "accuracy": 0.5555555555555556
+    },
+    "raw_caption_or_reference_persisted": false
+  },
+  "integration": {
+    "vad_segments": 20,
+    "api_requests": 20,
+    "http_successes": 20,
+    "confirmed_caption_rows": 20,
+    "timestamped_rows": 20,
+    "ui_state_after_stop": "idle",
+    "transient_confirmations": 20,
+    "task_lookup_404": 20,
+    "unexpectedly_persisted": 0,
+    "emergency_deletes": 0,
+    "partial_previews_with_text": 0,
+    "partial_previews_skipped": 15,
+    "disconnected_check_cloud_requests": 0
+  },
+  "latency_ms": {
+    "fixture_activity_to_first_caption": 6087.3,
+    "fixture_activity_to_first_request": 2634.3,
+    "first_request_to_first_caption": 3453,
+    "dom_render_after_response": 4.6,
+    "last_activity_to_final_caption": 2394.1,
+    "api_request_count": 20,
+    "api_request_median": 1332.5,
+    "api_request_p95": 2131.4,
+    "worker_inference_median": 313.6,
+    "worker_inference_p95": 700.9,
+    "cold_model_load_max": 1567.7,
+    "gpu_gate_p95": 612.5,
+    "model_cache": {
+      "coldLoads": 1,
+      "warmRequests": 19
+    },
+    "sample_note": "one full 45.554-second run with 20 segments; caption proxy is a single observation"
+  },
+  "gpu": {
+    "total_mib": 12288,
+    "used_before_mib": 677,
+    "sampled_peak_used_mib": 3092,
+    "sampled_min_free_mib": 9022,
+    "sampled_peak_utilization_pct": 100,
+    "sample_count": 78,
+    "used_after_model_response_before_stop_mib": 2900,
+    "used_after_official_stop_mib": 672,
+    "utilization_after_official_stop_pct": 0
+  },
+  "postflight": {
+    "official_service_stop": true,
+    "listeners": 0,
+    "task_rows": 0,
+    "input_files": 0,
+    "job_files": 0,
+    "output_files": 0,
+    "temporary_worktree_junctions_removed": true
+  },
+  "privacy": {
+    "exact_transcript_or_task_id_fields_in_receipt": 0,
+    "audio_files_left_in_test_data_root": 0,
+    "test_audio_temporarily_written_for_inference": true,
+    "formal_service_modified": false
+  },
+  "source_browser_receipt_sha256": "834224a61583c2dc4999c66dad3bab770104b795e2a3dc33b1f1f5432e771f8d",
+  "limitations": [
+    "CER is 19.68%, above the unchanged 15% target; utterance coverage is 5/9.",
+    "First-caption proxy is 6087.3 ms in one run, above 1500 ms; this is not a P95 population.",
+    "Final-caption proxy is 2394.1 ms in one run, below 2500 ms; this is not a P95 population or physical utterance-end measurement.",
+    "The model does not produce text-bearing partial previews in this HearLens route; 15 previews were skipped.",
+    "No held-out licensed corpus, physical microphone, reconnect, concurrent-user or 60-minute soak was performed.",
+    "Audio is temporarily written during inference, then deleted before the transient response."
+  ]
+}

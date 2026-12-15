@@ -6,6 +6,7 @@ import {
   normalizeCerText,
   scoreBenchmarkReport,
   scoreKeyFields,
+  scrubBenchmarkScore,
 } from "./score-benchmark-report.mjs";
 
 test("CER normalization removes punctuation and whitespace but preserves content", () => {
@@ -27,6 +28,26 @@ test("key fields accept explicitly allowed display variants", () => {
   assert.equal(result.matched, 2);
   assert.equal(result.total, 3);
   assert.equal(result.accuracy, 2 / 3);
+});
+
+test("browser score scrubbing retains metrics but drops recognized and reference text", () => {
+  const score = scoreBenchmarkReport(
+    { finalTranscript: "Private recognition result" },
+    {
+      sourceId: "privacy-fixture",
+      referenceText: "Private reference result",
+      keyFields: [{ id: "key", label: "safe label", variants: ["Private recognition result"] }],
+      utteranceAnchors: [{ id: "utterance", label: "safe anchor", variants: ["Private reference result"] }],
+    },
+  );
+  const safe = scrubBenchmarkScore(score);
+  const serialized = JSON.stringify(safe);
+  assert.equal(serialized.includes("Private"), false);
+  assert.equal(Object.hasOwn(safe, "finalTranscript"), false);
+  assert.equal(Object.hasOwn(safe.cer, "normalizedHypothesis"), false);
+  assert.equal(Object.hasOwn(safe.keyFields.fields[0], "matchedVariant"), false);
+  assert.equal(safe.keyFields.fields[0].matched, true);
+  assert.equal(safe.utteranceCoverage.fields[0].matched, false);
 });
 
 test("benchmark report combines strict CER, key fields, and latency", () => {

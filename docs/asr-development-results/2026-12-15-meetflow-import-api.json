@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-15",
+  "scope": "MeetFlow loopback import of a synthetic HearLens export; API and database assertions only",
+  "status": {
+    "initial_import": "PASS (HTTP 201)",
+    "revision_readback": "PASS (HTTP 200)",
+    "wrong_meeting_rejection": "PASS (HTTP 409)",
+    "same_source_replay": "PASS (HTTP 200; existing revision reused)",
+    "database_assertions": "PASS",
+    "initial_cleanup_receipt": "FAIL (original postflight port rebind assertion)",
+    "subsequent_cleanup_observation": "PASS (port bindable, no TCP entry, five test processes exited, no test temp directory)",
+    "browser_ui": "NOT TESTED",
+    "real_audio_or_asr": "NOT TESTED",
+    "canonical_transcript_or_minutes": "NOT TESTED"
+  },
+  "database": {
+    "durable_import_rows": 1,
+    "canonical_segments": 0,
+    "source_paragraph_order_preserved": true,
+    "source_timestamps_preserved": true,
+    "imported_offsets_ms": [
+      0,
+      2750
+    ],
+    "invented_end_ms": false,
+    "invented_speaker": false,
+    "invented_source_revision": false,
+    "hearLens_durable_revision_field": null,
+    "receipt_revision": null
+  },
+  "runner_candidate": {
+    "repository_head_before_commit": "94886b5a7c4ffa180ee5008476f73fa074d2d705",
+    "candidate_tree": "a1dec06ba903370f2c324a1855627d97cc036b90",
+    "runner_sha256": "c3b160f93a39c01c580ec512d25f4942267d0c8dfab590486163f8323e5d9990",
+    "local_commit": null,
+    "commit_tree": null,
+    "remote_configured": false,
+    "pushed_or_merged": false,
+    "commit_created": false,
+    "commit_status": "NOT CREATED; Git author identity was unavailable"
+  },
+  "evidence_sha256": {
+    "acceptance_receipt_sha256": "eadc9fe28d17ffaac4869f3dca54eb43c0331e83311c1007959c6f4b122ae570",
+    "initial_postflight_receipt_sha256": "7e6a87ac2e7cf5432b924658e2c85b177f668458f1b9640247de341b7aaa712b",
+    "subsequent_cleanup_observation_sha256": "875de2f1dcc3deefe86001539f9ff2f187fdf08ad4deba80eee77060b9bc16f4",
+    "reversible_patch_sha256": "99a41e57e685aeae6837efb25a47e2c9442912042e44a0c52ac7d09ac60e5f32"
+  },
+  "limitations": [
+    "No browser UI, true audio capture, ASR inference, canonical transcript segments, or meeting minutes were validated.",
+    "The initial postflight receipt remains FAIL; the later cleanup observation is supplemental evidence and does not rewrite that result.",
+    "The reversible runner-fix candidate tree/patch was not committed because Git author identity was unavailable; the existing MeetFlow worktree was left unchanged."
+  ]
+}
