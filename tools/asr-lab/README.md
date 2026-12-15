@@ -75,6 +75,10 @@ Proposed engineering gates (not measured): warm RTF < 0.5; median CER <= 15% and
 ## Controlled browser chunk-size A/B
 
 Run tools/edison-live-acceptance.mjs --play-seconds 45.5539583333 --model whisper-large-v3-turbo --max-segment-seconds 1.0 --report "$env:TEMP/hearlens-asr-1s.json" to serve a test-only provider copy with the maximum VAD speech chunk changed in memory. The checked-in browser module and production default stay at 2.5 seconds. The runner fails closed if the source marker is missing, duplicated, or has changed from the known 2.5-second default. The report records the override. Compare identical full-fixture runs and preserve each receipt; one run is exploratory and cannot establish P95.
+## Browser worker RTF
+
+The live acceptance receipt reports `edisonApi.warmWorkerRtf` from successful API response metadata. The aggregate is total `worker_inference_ms` divided by total decoded request audio seconds for model-cache-hit requests only; overlapping or repeated request audio counts once per request. Cold model load remains separate. Per-request warm RTF includes nearest-rank P50/P95/max. Missing warm timing makes the status `INCOMPLETE` and withholds the aggregate; no warm requests is `NOT_MEASURED`. This worker metric does not measure end-to-end caption latency.
+
 ## CI and security
 
 Run both Python self-tests with standard Python and Node; they require no model download, cloud API, GPU, microphone or speakers. GitHub-hosted CI is appropriate for deterministic tests. Do not register the personal Edison PC as a public-repository self-hosted Actions runner; use a controlled local process/isolated private runner with trusted revisions. Keep recordings, keys, private host addresses and raw logs out of Git; only sanitized benchmark summaries may be committed. No automatic merge or production deployment in this branch.

@@ -2,7 +2,7 @@
 
 Updated: 2026-12-15 (Asia/Taipei)
 Active HearLens branch: codex/asr-live-partials-20261215
-Current branch head before this evidence update: 09fb1e2e58e496f01c5beaa213ca0eeae06f51b4
+Current branch head before this evidence update: 18854dd5223b4f3d9a4cecc8e9ba7bef4196bca3
 Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6f7b62d697455dd87a608ca540519e83eaffb5
 
 ## Branch and merge status
@@ -15,19 +15,19 @@ Edison test source: local-only branch codex/edison-asr-transient-20261215 at 6a6
 - BLOCKED — Edison test source remains local-only under project policy; do not push or merge that Edison branch.
 - PASS — The Edison main worktree and formal service were left unchanged. No other worktree was overwritten.
 
-Current exact-head checks at HearLens commit 09fb1e2: 8/8 GitHub check runs completed successfully. The Round 14 evidence commit will trigger a new exact-head run.
+Current exact-head checks at HearLens commit 18854dd: 4/4 GitHub workflow runs completed successfully (CI, ASR lab offline contract, Web UI Chromium E2E, Android callback research). The Round 15 evidence commit will trigger a new exact-head run.
 
 ## Round status
 
 | Round | Status | Evidence |
 | --- | --- | --- |
-| 1. GPU and environment | PASS | Real RTX 3060 inference through Edison; CTranslate2 4.6.2 reports one CUDA device; worker requires device=cuda and validates the loaded model device and compute type. |
-| 2. Accuracy and model comparison | FAIL | This fixture remains above the 15% CER and 95% key-information targets. Round 13 compares two chunk sizes; other models and the Edison CPU API route are not compared in this browser run. |
+| 1. GPU and environment | PASS | Round 15: real RTX 3060 inference; explicit CUDA worker guard; sampled VRAM peak 3,170 MiB and GPU utilization reached 100%. |
+| 2. Accuracy and model comparison | FAIL | Round 15 CER 40.43% and key information 83.33% on the fixed fixture; CPU API and other model comparison remain incomplete. |
 | 3. Native streaming model evaluation | NOT TESTED | Nemotron, Cache-aware FastConformer, and other streaming models have not been validated here. |
 | 4. Expanded independent corpus | NOT TESTED | No independent licensed human-speech development/test split was run. Fixture recording provenance is undocumented. |
-| 5. Real-time optimization | FAIL | 1.0s creates a large client backlog; 1.5s/2.0s remove that backlog but still fail accuracy and first-caption targets. No text-bearing partial preview was emitted. Keep product default at 2.5s. |
-| 6. Edison service integration | PASS | Four full-fixture browser runs used the isolated real service; all ASR calls succeeded and transient cleanup was confirmed. Multi-user and 60-minute behavior remain untested. |
-| 7. HearLens browser E2E | PASS | Headless Chromium virtual-microphone E2E, stop-to-idle, 390px caption layout, and disconnected-endpoint fail-closed checks passed. Reconnect and long-run tests remain untested. |
+| 5. Real-time optimization | FAIL | 2.0s completed without backlog and warm RTF measured 0.1741, but first caption was 5.52s and CER was 40.43%; no text-bearing partial preview was emitted. Keep product default at 2.5s. |
+| 6. Edison service integration | PASS | Round 15 used the isolated real service; 23/23 transient calls were deleted and returned 404 on lookup. Multi-user and 60-minute behavior remain untested. |
+| 7. HearLens browser E2E | PASS | Round 15 full-fixture Chromium virtual-microphone flow, stop-to-idle, 390px caption layout, and disconnected-endpoint fail-closed checks passed. Reconnect and long-run tests remain untested. |
 | 8. Translation, enhancement, and audio analysis | NOT TESTED | Deferred until core accuracy and latency stabilize. |
 
 ## Round 13 — full WAV chunk-size ABBA on RTX 3060
@@ -62,26 +62,41 @@ Receipt: [Round 13 compact sanitized metrics](asr-development-results/2026-12-15
 - This runner revision did not aggregate per-request decoded audio duration with worker inference time; exact warm RTF remains NOT TESTED.
 
 Receipt: [Round 14 compact sanitized metrics](asr-development-results/2026-12-15-round-14-whisper-chunk-mid-abba.json). Original per-run sanitized reports remain outside Git and their hashes are recorded in the compact receipt.
+## Round 15 — live worker RTF instrumentation and full-fixture RTX 3060 E2E
+
+**Overall acceptance: FAIL.** Real CUDA execution, benchmark instrumentation, browser/API flow, and transient cleanup passed. Quality and first-caption latency gates still fail.
+
+- Implemented summarizeWarmWorkerRtf and wired it into the live acceptance receipt. Aggregate RTF is total worker inference time divided by total decoded request audio duration for successful model-cache-hit requests only. Cold load is excluded; repeated/overlapping request audio counts once per API request. Missing warm timing withholds the aggregate. Added three unit tests.
+- Full fixed WAV (45.553958 s, SHA-256 cdd7b9d8d1c94d1f254d7c9fe20b598e1e99982fb1bd96e3555c823ca32b77da), headless Chromium virtual microphone, isolated Edison loopback, Faster-Whisper large-v3-turbo FP16 CUDA, 2.0 s max segment; 23/23 requests succeeded.
+- Warm worker RTF 0.1741 PASS over 22 warm requests (46.524 summed request-audio seconds, 8,100.4 ms worker inference); per-request nearest-rank P50 0.1492, P95 0.2475, max 0.2600. One fixture run only; overlapping request audio is counted per request. Cold model load was 1,620.7 ms.
+- CER 40.43% (76/188 edits), key information 83.33% (5/6), utterance coverage 44.44% (4/9): all accuracy acceptance goals FAIL. First-caption fixture proxy 5,518.8 ms FAIL; last-activity-to-final proxy 1,434.2 ms in one run, not a P95 population. No text-bearing partial previews were emitted.
+- CUDA did not fall back: the worker explicitly constructs Faster-Whisper with device=cuda, verifies CTranslate2 device availability and the loaded device/precision, and raises on mismatch. 78 GPU samples showed 3,170 MiB peak / 12,288 MiB and utilization P95/max 100%. GPU returned to 672 MiB / 0% after official shutdown.
+- 23 transient requests were confirmed deleted; all 23 task lookups returned 404. Postflight: zero persisted tasks, input/job/output files, listeners, runtime control, or log bytes; no cloud requests. Temporary fixture writes occurred during inference and were removed before response.
+- Local npm test: 396/396 PASS; focused RTF tests 3/3 PASS. The 18854dd GitHub workflow runs were 4/4 successful.
+- Sanitized compact metrics: [Round 15](asr-development-results/2026-12-15-round-15-live-worker-rtf.json). The report contains numeric scores and timing only, no captions, reference text, task IDs, or local paths; the full sanitized browser receipt remains outside Git.
+
+Keep PR #178 Draft. Do not promote the 2.0 s test override or merge while quality and first-caption latency gates fail.
+
 ## Acceptance gates
 
 | Gate | Status | Current evidence |
 | --- | --- | --- |
-| Taiwan Mandarin CER <=15% | FAIL | Means by chunk size: 2.5s 25.80%; 2.0s 39.36%; 1.5s 60.64%; 1.0s 60.11%. One fixed fixture. |
-| Key-information accuracy >=95% | FAIL | Best mean is 83.33% at 2.5s; one fixed fixture only. |
-| First-caption latency P95 <=1.5 s | FAIL | All eight Round 13/14 full-run fixture proxies were 2.595–4.215 s; two runs per setting cannot establish P95 or speech-onset latency. |
-| Final-caption latency P95 <=2.5 s | FAIL | 1.0s runs were 12.3–12.9s; 2.0s ranged 1.48–3.12s; 2.5s ranged 2.36–2.92s. Samples are too few for P95. |
-| Warm GPU RTF <0.5 | NOT TESTED | Exact audio-duration-normalized RTF is absent from these browser receipts. |
+| Taiwan Mandarin CER <=15% | FAIL | Round 15: 40.43%; Round 14 best mean 25.80% at 2.5s. One fixed fixture. |
+| Key-information accuracy >=95% | FAIL | Round 15: 83.33% (5/6); one fixed fixture only. |
+| First-caption latency P95 <=1.5 s | FAIL | Round 15 single-run proxy 5.519 s; prior fixture proxies were also above target. This is not a P95 population or physical speech-onset measure. |
+| Final-caption latency P95 <=2.5 s | FAIL | Round 15 single run 1.434 s; prior 2.0s runs ranged 1.477–3.117 s. Samples are too few to establish P95. |
+| Warm GPU RTF <0.5 | PASS (single run) | Round 15 aggregate 0.1741 across 22 warm requests; per-request P95 0.2475. One fixture only, repeated audio is counted per request. |
 | 60-minute continuous run | NOT TESTED | No soak test. |
 | CUDA silently falling back to CPU | PASS | Worker checks CTranslate2 CUDA availability, constructs with device=cuda, and raises if loaded device/precision differs; GPU telemetry confirms real use. |
 | Private audio not retained after test | PASS | Isolated DataRoot postflight found zero task rows and input/job/output files. Temporary writes during inference occurred. |
 | Automated browser E2E | PASS | Four full-fixture runs passed; no cloud requests; mobile layout and fail-closed checks passed. |
-| Original regression checks | PASS at prior head | 393/393 npm tests passed at 186809c; 8/8 exact-head GitHub checks passed at 09fb1e2. Round 14 evidence commit is pending. |
+| Original regression checks | PASS | Local npm test 396/396 at this change; 4/4 GitHub workflow runs passed at 18854dd. New evidence commit checks are pending. |
 
 ## Failures and next actions
 
 - 1.0s chunks overload the client cadence: 42–43 API requests and up to 9 pending client segments; 1.5s/2.0s stayed at one pending segment but their CER remained 39–61%.
-- Next: add exact audio-duration-normalized worker RTF to the sanitized runner report, then run one full-fixture validation at 2.0s. Preserve the production default until accuracy and latency gates pass.
-- Add exact RTF and per-segment audio-duration accounting to sanitized receipts without recording transcript text or task IDs.
+- Exact warm worker RTF is now measured and covered by unit tests; the single full-fixture run passes RTF <0.5. Accuracy and first-caption latency remain FAIL.
+- Next: continue model/decoder investigation and expand the licensed human-speech held-out set; preserve the production default until accuracy and latency gates pass.
 - Then validate with an independent licensed human-speech corpus, a held-out split, reconnect/concurrency, and a 60-minute soak.
 - Recheck the newest research reports before starting native streaming model downloads. No model weights were downloaded in this round.
 - Edison intervention required: none for these rounds.
