@@ -247,3 +247,30 @@ The integrated CER (19.68%) is lower than the direct full-file Round 10 score, w
 **NOT TESTED:** held-out licensed corpus accuracy, physical microphone acoustics, reconnect/recovery, concurrent users, 60-minute operation, or MeetingFlow browser/canonical transcript/minutes. Audio is temporarily written during inference despite cleanup-before-response.
 
 Next: use the now-scored runner for a controlled VAD/chunk and warm-up A/B; retain the 1.5/2.5-second thresholds and do not merge PR #178 while first-caption latency and CER remain above target.
+
+## Round 13 — official Qwen3-ASR original-precision product split (2026-12-16)
+
+**PASS, MeetingFlow 1.7B batch:** the existing MeetingFlow worker now has an opt-in Edison adapter using the official Qwen3-ASR-1.7B original-precision checkpoint, vLLM, and the existing transient transcription contract. On the fixed 45.554-second fixture, CER was 1.596% (3 edits / 188 reference characters), key fields 6/6, utterance anchors 8/9, and model inference RTF 0.3234. End-to-end wall time was 216.14 seconds including cold load/switch. The response carried the transient confirmation; no new task rows or input/output files remained.
+
+**PASS WITH LIMIT, HearLens 0.6B stream:** reused the existing ASR Lab scorer, Chromium virtual-microphone runner, and Edison loopback service. The opt-in edison-qwen3-stream provider keeps the existing Gemini default unchanged. The official 0.6B original-precision vLLM model returns stateful partial/final captions in Traditional Chinese. On the same 45.554-second fixture, CER was 4.787% (9/188), key fields 5/6, utterance anchors 5/9, first partial 4,281.9 ms, final 190.1 ms after last fixture activity, and RTF 1.0001. The fixture is a digital browser input, not a physical microphone.
+
+| Five-minute stream measure | Result |
+| --- | ---: |
+| Fixture playback / PCM processed | 300.000 s / 298.428 s |
+| RTF | 1.0068 |
+| Partial / final events | 144 / 1 |
+| Max Edison queue / active | 0 / 1 |
+| Sampled VRAM peak / after ready | 5,389 / 5,377 MiB |
+| UI after stop | idle; pending 0 |
+
+The five-minute run had no observed stream error or queued backlog, but RTF remained 0.68% above real time. Its final came 26,958 ms after the fixture activity ended because the fixture has an approximately 27-second quiet tail; this is not human endpoint latency. The repeated fixture was not scored for CER.
+
+**Model choice:** the 1.7B live-stream trial reached about 1.003 RTF and accumulated backlog over a long run, so the live path moved to the allowed 0.6B fallback while retaining original checkpoint precision. MeetingFlow remains on 1.7B for batch accuracy. At 0.6B max_model_len 8,192, vLLM could not admit the needed KV cache; lowering that model’s context ceiling to 6,144 resolved admission without quantization. The existing Qwen runtime was reused.
+
+The 0.6B browser run sampled 7,231 MiB peak during load and 5,377 MiB used / 6,737 MiB free after ready. A separate 1.7B live sample peaked at 9,648 MiB used during load and settled at 7,816 MiB / 4,298 MiB free; run that model only while the RTX is otherwise idle. After the final acceptance runner stopped, GPU returned to 594 MiB / 0% and its WSL Qwen worker was gone.
+
+**PASS, privacy checks:** the disconnected Edison path failed closed with zero cloud requests. The stream created no Edison task row or audio file. MeetingFlow transient cleanup left no request-owned task row or data file. Transient mode writes managed temporary input during inference and removes it before response; it is not a zero-write guarantee.
+
+**NOT TESTED:** physical microphone acoustics, a real meeting, held-out licensed Mandarin, human endpoint latency, concurrent GPU contention, and long-duration human speech quality. The fixture’s 4.787% CER is one fixed regression score and does not establish general accuracy. Detailed sanitized receipts and limitations are in the locally retained acceptance receipt.
+
+The Qwen provider remains opt-in. Physical microphone and held-out speech acceptance remain open.

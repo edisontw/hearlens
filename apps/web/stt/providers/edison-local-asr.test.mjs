@@ -9,7 +9,7 @@ import {
   validateEdisonLocalEndpoint,
   validateEdisonLocalSelection,
 } from "./edison-local-asr.mjs";
-import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
+import { EdisonLocalAsrProvider } from "./edison-local-asr.mjs?v=20261216-qwen3-vllm2";
 import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS } from "../provider.js";
 
 function speechLikeSamples(length = 4096, amplitude = 0.2, phase = 0) {

@@ -3,13 +3,17 @@ import {
   browserSpeechSupported,
 } from "./providers/browser-speech.js?v=20261128-edison-dispose-body1";
 import { GeminiLiveTranscribeProvider } from
-  "./providers/gemini-live-transcribe.js?v=20261129-edison-input-vad1";
+  "./providers/gemini-live-transcribe.js?v=20261216-qwen3-vllm2";
 import { GoogleCloudStreamingProvider } from
-  "./providers/google-cloud-streaming.js?v=20261129-edison-input-vad1";
+  "./providers/google-cloud-streaming.js?v=20261216-qwen3-vllm2";
 import { EdisonLocalAsrProvider } from
-  "./providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
+  "./providers/edison-local-asr.mjs?v=20261216-qwen3-vllm2";
+import { EdisonQwen3StreamProvider, validateEdisonQwenStreamEndpoint } from
+  "./providers/edison-qwen3-stream.mjs?v=20261216-qwen3-vllm2";
 export { validateEdisonLocalSelection } from
-  "./providers/edison-local-asr.mjs?v=20261129-edison-input-vad1";
+  "./providers/edison-local-asr.mjs?v=20261216-qwen3-vllm2";
+export { validateEdisonQwenStreamEndpoint } from
+  "./providers/edison-qwen3-stream.mjs?v=20261216-qwen3-vllm2";
 
 export const STT_PROVIDER_IDS = Object.freeze({
   AUTO: "auto",
@@ -17,6 +21,7 @@ export const STT_PROVIDER_IDS = Object.freeze({
   GEMINI: "gemini-live-transcribe",
   GOOGLE: "google-cloud-streaming",
   EDISON_LOCAL: "edison-local-asr",
+  EDISON_QWEN_STREAM: "edison-qwen3-stream",
 });
 
 // Resolve AUTO once so pre-capture disclosure and provider construction agree.
@@ -35,6 +40,7 @@ export function describeSttCapabilities() {
     edisonLocalBatch: true,
     edisonLocalSegmented: true,
     edisonLocalStreaming: false,
+    edisonQwenVllmStreaming: true,
     planned: ["openai-streaming", "native-taigi-evaluation"],
   };
 }
@@ -107,6 +113,23 @@ export function createSttProvider({
       endpoint: edisonUrl,
       model: edisonModel,
       language,
+      languageMode: edisonLanguageMode,
+      inputDeviceId,
+      inputGain,
+      inputMode,
+      captureMode,
+      normalizationConfig,
+      onPartial,
+      onFinal,
+      onStatus,
+      onError,
+      onDebug,
+    });
+  }
+
+  if (requested === STT_PROVIDER_IDS.EDISON_QWEN_STREAM) {
+    return new EdisonQwen3StreamProvider({
+      endpoint: edisonUrl,
       languageMode: edisonLanguageMode,
       inputDeviceId,
       inputGain,

@@ -25,6 +25,8 @@ const BENCHMARK_PATH = resolve(REPO_ROOT, "testdata/benchmark/zh-tw-regression-v
 const PLAY_SECONDS = Number(argValue("--play-seconds") || 12);
 const MAX_SEGMENT_SECONDS = Number(argValue("--max-segment-seconds") || DEFAULT_MAX_SEGMENT_SECONDS);
 const MODEL = argValue("--model") || "whisper-large-v3-turbo";
+const PROVIDER = argValue("--provider") || "edison-local-asr";
+const STREAMING = PROVIDER === "edison-qwen3-stream";
 const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
 const BROWSER_EXECUTABLE = argValue("--browser-executable") || process.env.HEARLENS_BROWSER_EXECUTABLE || null;
@@ -41,14 +43,25 @@ if (!Number.isFinite(PLAY_SECONDS) || PLAY_SECONDS <= 0 || PLAY_SECONDS > 14_400
 }
 const FIXTURE_URL = "/__acceptance/hearlens-zh-tw-regression-v2.wav";
 const ORIGIN = "http://localhost:8080";
-const EDISON = "http://127.0.0.1:8765";
-const DISCONNECTED_EDISON = "http://127.0.0.1:18765";
+const EDISON = argValue("--edison-url") || "http://127.0.0.1:8765";
+const EDISON_ORIGIN = new URL(EDISON).origin;
+const DISCONNECTED_EDISON = argValue("--disconnected-edison-url") ||
+  (EDISON === "http://127.0.0.1:8765" ? "http://127.0.0.1:18765" :
+    `http://127.0.0.1:${Number(new URL(EDISON).port || 80) + 1}`);
 const MODEL_ENGINES = new Map([
   ["whisper-large-v3-turbo", "faster-whisper"],
   ["qwen3-asr-1.7b-q8", "crispasr"],
+  ["qwen3-asr-1.7b-vllm", "vllm"],
+  ["qwen3-asr-0.6b-vllm", "vllm"],
   ["breeze-asr-26-q5", "crispasr"],
 ]);
 if (!MODEL_ENGINES.has(MODEL)) throw new Error("--model is not an Edison-supported HearLens model");
+if (!new Set(["edison-local-asr", "edison-qwen3-stream"]).has(PROVIDER)) {
+  throw new Error("--provider must be edison-local-asr or edison-qwen3-stream");
+}
+if (STREAMING && MODEL !== "qwen3-asr-0.6b-vllm") {
+  throw new Error("edison-qwen3-stream uses the fixed qwen3-asr-0.6b-vllm model");
+}
 if (!Number.isFinite(MAX_SEGMENT_SECONDS) || MAX_SEGMENT_SECONDS < 0.5 || MAX_SEGMENT_SECONDS > DEFAULT_MAX_SEGMENT_SECONDS) {
   throw new Error("--max-segment-seconds must be between 0.5 and 2.5");
 }
@@ -155,7 +168,7 @@ async function main() {
         return;
       }
       let body = await readFile(file.path);
-      if (url.pathname === "/stt/providers/edison-local-asr.mjs") {
+      if (!STREAMING && url.pathname === "/stt/providers/edison-local-asr.mjs") {
         body = Buffer.from(applyMaxSegmentSecondsOverride(body.toString("utf8"), MAX_SEGMENT_SECONDS));
       }
       response.writeHead(200, {
@@ -221,6 +234,39 @@ async function main() {
       window.__fixtureContexts = [];
       window.__fixtureSourceEnded = false;
       window.__fixturePlaybackStartedAt = null;
+      window.__qwenStreamEvents = [];
+      window.__qwenSocketMessages = [];
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = new Proxy(NativeWebSocket, {
+        construct(target, args) {
+          const socket = new target(...args);
+          const originalSend = socket.send.bind(socket);
+          socket.send = data => {
+            const entry = { direction: "sent", at: performance.now(),
+              bytes: typeof data === "string" ? data.length : data?.byteLength ?? null };
+            if (typeof data === "string") {
+              try { entry.message = JSON.parse(data); } catch {}
+            } else {
+              entry.binary = true;
+              window.__qwenStreamEvents.push({ type: "audio-frame", at: entry.at, bytes: entry.bytes });
+            }
+            window.__qwenSocketMessages.push(entry);
+            return originalSend(data);
+          };
+          socket.addEventListener("message", event => {
+            if (typeof event.data !== "string") return;
+            try {
+              const message = JSON.parse(event.data);
+              window.__qwenSocketMessages.push({ direction: "received", at: performance.now(), message });
+              if (["started", "partial", "final", "error"].includes(message.type)) {
+                window.__qwenStreamEvents.push({ type: message.type, text: String(message.text || ""),
+                  at: performance.now(), captionRenderAt: null });
+              }
+            } catch {}
+          });
+          return socket;
+        },
+      });
       const device = navigator.mediaDevices;
       Object.defineProperty(device, "getUserMedia", {
         configurable: true,
@@ -249,11 +295,14 @@ async function main() {
           if (window.__fixtureGetUserMediaCalls === 2) {
             window.__fixtureDurationSeconds = audioBuffer.duration;
             source.addEventListener("ended", () => { window.__fixtureSourceEnded = true; }, { once: true });
+            source.loop = fixturePlaySeconds > audioBuffer.duration + 0.25;
+            if (source.loop) source.loopEnd = audioBuffer.duration;
             window.setTimeout(() => {
               // Leave a small tail so the runner can stop cleanly before the
               // virtual microphone track itself ends.
               const playbackStartedAt = performance.now();
-              source.start(0, 0, Math.min(audioBuffer.duration, fixturePlaySeconds + 5));
+              source.start(0, 0, source.loop ? fixturePlaySeconds + 5 :
+                Math.min(audioBuffer.duration, fixturePlaySeconds + 5));
               window.__fixturePlaybackStartedAt = playbackStartedAt;
               window.__fixturePlaybackStarted = true;
             }, 750);
@@ -282,13 +331,13 @@ async function main() {
     const defaultProvider = await primaryPage.locator("#stt-provider").inputValue();
     assert.equal(defaultProvider, "gemini-live-transcribe", "Gemini must remain the default provider");
     await Promise.all([
-      primaryPage.waitForURL(url => url.searchParams.get("stt") === "edison-local-asr"),
-      primaryPage.locator("#stt-provider").selectOption("edison-local-asr"),
+      primaryPage.waitForURL(url => url.searchParams.get("stt") === PROVIDER),
+      primaryPage.locator("#stt-provider").selectOption(PROVIDER),
     ]);
-    assert.equal(await primaryPage.locator("#edison-model").inputValue(), MODEL);
+    if (!STREAMING) assert.equal(await primaryPage.locator("#edison-model").inputValue(), MODEL);
     assert.equal(await primaryPage.locator("#stt-privacy-notice").innerText().then(text => text.includes("本機 Edison")), true);
 
-    await primaryPage.evaluate(() => {
+    await primaryPage.evaluate(edisonOrigin => {
       window.__captionChanges = 0;
       window.__captionMutationAt = [];
       window.__captionRenderSamples = [];
@@ -326,6 +375,10 @@ async function main() {
         window.__captionChanges += 1;
         const at = performance.now();
         window.__captionMutationAt.push(at);
+        const captionText = caption?.innerText || "";
+        const streamEvent = [...window.__qwenStreamEvents].reverse().find(item =>
+          ["partial", "final"].includes(item.type) && item.text && item.captionRenderAt === null);
+        if (streamEvent && captionText) streamEvent.captionRenderAt = at;
         const waiting = window.__edisonTranscriptions.find(item =>
           Number.isFinite(item.responseBodyAt) && !Number.isFinite(item.captionRenderAt));
         if (waiting) {
@@ -338,7 +391,7 @@ async function main() {
       const originalFetch = window.fetch.bind(window);
       window.fetch = async (input, options) => {
         const url = new URL(typeof input === "string" ? input : input.url, location.href);
-        if (url.origin !== "http://127.0.0.1:8765" || url.pathname !== "/v1/audio/transcriptions") {
+        if (url.origin !== edisonOrigin || url.pathname !== "/v1/audio/transcriptions") {
           return originalFetch(input, options);
         }
         const started = performance.now();
@@ -369,14 +422,33 @@ async function main() {
         });
         return response;
       };
-    });
+    }, EDISON_ORIGIN);
 
     await primaryPage.locator("#start").click();
-    await primaryPage.waitForFunction(() => window.__fixturePlaybackStarted === true, null, { timeout: 45_000 });
+    await primaryPage.waitForFunction(() => window.__fixturePlaybackStarted === true ||
+      document.querySelector("#status")?.dataset.state === "error", null, { timeout: 600_000 });
+    const startupState = await primaryPage.evaluate(() => ({
+      fixturePlaybackStarted: window.__fixturePlaybackStarted === true,
+      mediaRequests: window.__fixtureGetUserMediaCalls,
+      status: document.querySelector("#status")?.innerText || "",
+      statusState: document.querySelector("#status")?.dataset.state || "",
+      diagnostic: document.querySelector("#diag-stt")?.textContent || "",
+      provider: document.querySelector("#stt-provider")?.value || "",
+      logTail: (document.querySelector("#stt-log")?.textContent || "").split("\n").slice(-12),
+    }));
+    assert.ok(startupState.fixturePlaybackStarted,
+      "fixture playback did not start: " + JSON.stringify(startupState));
     // Chromium does not reliably dispatch AudioBufferSourceNode's `ended`
-    // event for a virtual microphone stream. Use the exact requested playback
-    // duration so a 5-minute fixture is never reported as a short sample.
-    await primaryPage.waitForTimeout(PLAY_SECONDS * 1000);
+    // event for a virtual microphone stream. Keep the exact requested duration,
+    // but end early if the provider fails so a broken soak does not waste time.
+    const providerFailedDuringPlayback = await primaryPage.waitForFunction(() =>
+      document.querySelector("#status")?.dataset.state === "error", null,
+      { timeout: PLAY_SECONDS * 1000 }).then(() => true).catch(() => false);
+    if (!providerFailedDuringPlayback) {
+      const elapsedMs = await primaryPage.evaluate(() =>
+        Math.max(0, performance.now() - window.__fixturePlaybackStartedAt));
+      await primaryPage.waitForTimeout(Math.max(0, PLAY_SECONDS * 1000 - elapsedMs));
+    }
     if (await primaryPage.locator("#stop").isEnabled()) await primaryPage.locator("#stop").click();
     await primaryPage.waitForFunction(() => ["idle", "error"].includes(
       document.querySelector("#status")?.dataset.state),
@@ -396,6 +468,8 @@ async function main() {
       statusChanges: window.__statusChanges,
       captionRenderSamples: window.__captionRenderSamples,
       requests: window.__edisonTranscriptions,
+      streamEvents: window.__qwenStreamEvents,
+      socketMessages: window.__qwenSocketMessages,
       inputLevels: (document.querySelector("#stt-log")?.textContent || "").split("\n")
         .filter(line => line.includes(" audio-level "))
         .map(line => ({
@@ -413,16 +487,37 @@ async function main() {
       queuedSegmentAudioSeconds: window.__queuedSegmentAudioSeconds,
       pendingDepthAfterStop: window.__pendingDepthSamples.at(-1)?.depth ?? null,
     }));
-    assert.equal(uiResults.provider, "edison-local-asr");
+    assert.equal(uiResults.provider, PROVIDER);
     assert.equal(uiResults.mediaRequests, 2, "one diagnostic capture and one provider capture are expected");
     assert.ok(uiResults.captionChanges > 0, "the live subtitle DOM must update");
     assert.ok(uiResults.caption.trim() && !uiResults.caption.includes("字幕會顯示在這裡"),
-      "the real provider response must update the caption text");
-    assert.ok(uiResults.requests.length > 0, "VAD must submit at least one fixture segment");
+      "the real provider response must update the caption text; " + JSON.stringify({
+        status: uiResults.status, statusState: uiResults.statusState,
+        diagnostic: uiResults.diagnostic,
+        providerErrors: uiResults.streamEvents.filter(item => item.type === "error"),
+      }));
+    if (STREAMING) {
+      assert.equal(uiResults.requests.length, 0, "native streaming must not submit repeated HTTP audio chunks");
+      assert.ok(uiResults.streamEvents.some(item => item.type === "started"), "Edison must acknowledge the stream");
+      assert.ok(uiResults.streamEvents.some(item => item.type === "audio-frame"), "continuous PCM frames must reach Edison");
+      assert.ok(uiResults.socketMessages.some(item => item.message?.op === "stop"), "stop must drain a final transcript");
+      assert.ok(uiResults.streamEvents.some(item => item.type === "partial"), "streaming must emit a partial transcript");
+      assert.ok(uiResults.streamEvents.some(item => item.type === "final"),
+        "streaming must emit a final transcript; " + JSON.stringify({
+          status: uiResults.status, statusState: uiResults.statusState,
+          diagnostic: uiResults.diagnostic,
+          providerErrors: uiResults.streamEvents.filter(item => item.type === "error"),
+          streamEventTypes: uiResults.streamEvents.map(item => item.type),
+        }));
+    } else {
+      assert.ok(uiResults.requests.length > 0, "VAD must submit at least one fixture segment");
+    }
     assert.ok(uiResults.fixtureActivity?.detected,
       "the played fixture must contain a sustained RMS activity run under the predeclared detector");
-    const captionRenderedRequests = uiResults.requests.filter(item =>
-      item.status === 200 && Number.isFinite(item.captionRenderAt));
+    const captionRenderedRequests = STREAMING
+      ? uiResults.streamEvents.filter(item => ["partial", "final"].includes(item.type) &&
+        item.text && Number.isFinite(item.captionRenderAt))
+      : uiResults.requests.filter(item => item.status === 200 && Number.isFinite(item.captionRenderAt));
     assert.ok(captionRenderedRequests.length > 0,
       "at least one successful Edison response must be linked to a caption DOM update");
 
@@ -459,7 +554,8 @@ async function main() {
     assert.ok(timestampLabels.length > 0 && timestampLabels.every(label => label.trim()),
       "each reviewed subtitle must retain a displayed time label");
     const completeFixturePlayback = fixtureSha256 === benchmark.audioSha256 &&
-      PLAY_SECONDS >= uiResults.fixtureDurationSeconds - 0.25;
+      PLAY_SECONDS >= uiResults.fixtureDurationSeconds - 0.25 &&
+      PLAY_SECONDS <= uiResults.fixtureDurationSeconds + 0.25;
     const transcriptScore = completeFixturePlayback
       ? scrubBenchmarkScore(scoreBenchmarkReport(
         { finalTranscript: confirmedTranscriptRows.join("") }, benchmark))
@@ -467,7 +563,7 @@ async function main() {
 
     const mobilePage = await context.newPage();
     await mobilePage.setViewportSize({ width: 390, height: 844 });
-    await mobilePage.goto(`${ORIGIN}/?stt=edison-local-asr&edison=${encodeURIComponent(EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
+    await mobilePage.goto(`${ORIGIN}/?stt=${PROVIDER}&edison=${encodeURIComponent(EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
     await mobilePage.locator("#caption").evaluate((element, text) => { element.textContent = text; }, uiResults.caption);
     const mobileLayout = await mobilePage.evaluate(() => {
       const caption = document.querySelector("#caption");
@@ -496,7 +592,7 @@ async function main() {
       if (!new Set(["localhost", "127.0.0.1", "::1"]).has(url.hostname) &&
           url.origin !== "https://cdn.jsdelivr.net") outageRemoteRequests.push(url.origin);
     });
-    await outagePage.goto(`${ORIGIN}/?stt=edison-local-asr&edison=${encodeURIComponent(DISCONNECTED_EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
+    await outagePage.goto(`${ORIGIN}/?stt=${PROVIDER}&edison=${encodeURIComponent(DISCONNECTED_EDISON)}&edisonModel=${MODEL}&edisonLanguage=zh`);
     await outagePage.locator("#start").click();
     await outagePage.waitForFunction(() => document.querySelector("#status")?.dataset.state === "error",
       null, { timeout: 30_000 });
@@ -505,12 +601,14 @@ async function main() {
       provider: document.querySelector("#stt-provider").value,
       mediaRequests: window.__fixtureGetUserMediaCalls,
     }));
-    assert.equal(outageResult.provider, "edison-local-asr");
+    assert.equal(outageResult.provider, PROVIDER);
     assert.match(outageResult.error, /未轉送雲端/);
     assert.equal(outageResult.mediaRequests, 1, "the disconnected Edison preflight must fail before ASR capture");
     assert.deepEqual(outageRemoteRequests, [], "an Edison outage must not send any request to a cloud provider");
 
     const requestLatencies = uiResults.requests.map(item => item.requestMs);
+    const streamFrameEvents = uiResults.streamEvents.filter(item => item.type === "audio-frame");
+    const streamCaptionEvents = captionRenderedRequests;
     const stages = {};
     for (const request of uiResults.requests) {
       for (const [name, value] of Object.entries(request.pipelineTimings || {})) {
@@ -521,37 +619,59 @@ async function main() {
       p95: percentile(values, 0.95), max: percentile(values, 1) });
     const fixtureActivityStartAt = uiResults.playbackStartedAt +
       uiResults.fixtureActivity.firstActiveStartSeconds * 1000;
-    const fixtureActivityEndAt = uiResults.playbackStartedAt +
-      uiResults.fixtureActivity.lastActiveEndSeconds * 1000;
+    const lastActivityEndSeconds = STREAMING && PLAY_SECONDS > uiResults.fixtureDurationSeconds + 0.25
+      ? uiResults.fixtureActivity.lastActiveEndSeconds +
+        Math.max(0, Math.floor((PLAY_SECONDS - uiResults.fixtureActivity.lastActiveEndSeconds) /
+          uiResults.fixtureDurationSeconds)) * uiResults.fixtureDurationSeconds
+      : uiResults.fixtureActivity.lastActiveEndSeconds;
+    const fixtureActivityEndAt = uiResults.playbackStartedAt + lastActivityEndSeconds * 1000;
     const firstCaptionAt = Math.min(...captionRenderedRequests.map(item => item.captionRenderAt));
     const finalCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
     const firstCaptionRequest = captionRenderedRequests.reduce((first, item) =>
       !first || item.captionRenderAt < first.captionRenderAt ? item : first, null);
+    const finalStreamEvent = STREAMING
+      ? uiResults.streamEvents.filter(item => item.type === "final").at(-1) || null : null;
+    const streamDrainedAfterStop = STREAMING ? Boolean(finalStreamEvent) : uiResults.pendingDepthAfterStop === 0;
+    const firstPartialEvent = STREAMING
+      ? uiResults.streamEvents.find(item => item.type === "partial" && item.text) || null : null;
+    const finalCaptionAtObserved = STREAMING
+      ? finalStreamEvent?.captionRenderAt ?? finalStreamEvent?.at ?? finalCaptionAt
+      : finalCaptionAt;
     const firstRequestAt = Math.min(...uiResults.requests.map(item => item.requestStartedAtPerf)
       .filter(Number.isFinite));
     const firstSegmentQueuedAt = uiResults.pendingDepthSamples.find(item => item.event === "segment-queued")?.at ?? null;
     const firstSegmentSubmitAt = uiResults.pendingDepthSamples.find(item => item.event === "segment-submit")?.at ?? null;
     const e2eLatency = {
-      measurementValid: uiResults.statusState === "idle" && uiResults.pendingDepthAfterStop === 0 &&
+      measurementValid: uiResults.statusState === "idle" && streamDrainedAfterStop &&
         Number.isFinite(fixtureActivityStartAt) && Number.isFinite(fixtureActivityEndAt),
-      method: "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
+      method: STREAMING
+        ? "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; Qwen partial/final times are linked to caption DOM mutations"
+        : "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
       fixtureActivityToFirstCaptionMs: Number((firstCaptionAt - fixtureActivityStartAt).toFixed(1)),
-      lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAt - fixtureActivityEndAt).toFixed(1)),
-      fixtureActivityToFirstRequestMs: Number.isFinite(firstRequestAt)
-        ? Number((firstRequestAt - fixtureActivityStartAt).toFixed(1)) : null,
+      lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAtObserved - fixtureActivityEndAt).toFixed(1)),
+      lastFixtureActivityToFinalMessageMs: STREAMING && finalStreamEvent
+        ? Number((finalStreamEvent.at - fixtureActivityEndAt).toFixed(1)) : null,
+      finalCaptionMutationMeasured: STREAMING ? Number.isFinite(finalStreamEvent?.captionRenderAt) : true,
+      fixtureActivityToFirstRequestMs: STREAMING
+        ? streamFrameEvents.length ? Number((streamFrameEvents[0].at - fixtureActivityStartAt).toFixed(1)) : null
+        : Number.isFinite(firstRequestAt) ? Number((firstRequestAt - fixtureActivityStartAt).toFixed(1)) : null,
+      fixtureActivityToFirstPartialMs: STREAMING && firstPartialEvent
+        ? Number((firstPartialEvent.at - fixtureActivityStartAt).toFixed(1)) : null,
       fixtureActivityToFirstSegmentQueuedMs: Number.isFinite(firstSegmentQueuedAt)
         ? Number((firstSegmentQueuedAt - fixtureActivityStartAt).toFixed(1)) : null,
       fixtureActivityToFirstSegmentSubmitMs: Number.isFinite(firstSegmentSubmitAt)
         ? Number((firstSegmentSubmitAt - fixtureActivityStartAt).toFixed(1)) : null,
-      firstRequestToFirstCaptionMs: Number.isFinite(firstCaptionRequest?.requestStartedAtPerf)
-        ? Number((firstCaptionRequest.captionRenderAt - firstCaptionRequest.requestStartedAtPerf).toFixed(1)) : null,
-      firstCaptionAfterResponseMs: Number.isFinite(firstCaptionRequest?.captionRenderMs)
-        ? Number(firstCaptionRequest.captionRenderMs.toFixed(1)) : null,
+      firstRequestToFirstCaptionMs: STREAMING ? null
+        : Number.isFinite(firstCaptionRequest?.requestStartedAtPerf)
+          ? Number((firstCaptionRequest.captionRenderAt - firstCaptionRequest.requestStartedAtPerf).toFixed(1)) : null,
+      firstCaptionAfterResponseMs: STREAMING
+        ? Number.isFinite(firstCaptionRequest?.at) ? Number((firstCaptionRequest.captionRenderAt - firstCaptionRequest.at).toFixed(1)) : null
+        : Number.isFinite(firstCaptionRequest?.captionRenderMs) ? Number(firstCaptionRequest.captionRenderMs.toFixed(1)) : null,
       firstCaptionFromSuccessfulResponseCount: captionRenderedRequests.length,
       activityStartSeconds: uiResults.fixtureActivity.firstActiveStartSeconds,
-      activityEndSeconds: uiResults.fixtureActivity.lastActiveEndSeconds,
+      activityEndSeconds: lastActivityEndSeconds,
       statusAfterStop: uiResults.statusState,
-      pendingSegmentsAfterStop: uiResults.pendingDepthAfterStop,
+      pendingSegmentsAfterStop: STREAMING ? 0 : uiResults.pendingDepthAfterStop,
     };
     const gpuUtilizationSamples = telemetrySamples.map(item => item.gpuUtilizationPct)
       .filter(Number.isFinite);
@@ -568,7 +688,8 @@ async function main() {
       harnessOverrides: { maxSegmentSeconds: MAX_SEGMENT_SECONDS, servedSourcePatchedInMemory: MAX_SEGMENT_SECONDS !== DEFAULT_MAX_SEGMENT_SECONDS },
       origin: ORIGIN,
       externalStaticDependency: { name: "OpenCC ESM", requestsFulfilledLocally: locallyStubbedStaticAssets.length },
-      edison: { host: health.host, port: health.port, engine: uiResults.requests[0].engine, model: MODEL },
+      edison: { host: health.host, port: health.port, engine: MODEL_ENGINES.get(MODEL), model: MODEL,
+        mode: STREAMING ? "continuous websocket" : "segmented HTTP" },
       defaultProvider,
       explicitProvider: uiResults.provider,
       fixture: { id: FIXTURE_PATH.split(/[\\/]/).at(-1), sha256: fixtureSha256,
@@ -615,8 +736,22 @@ async function main() {
         responseTimestampRangeSeconds: allSegments.length ? {
           startMin: Math.min(...timestampStarts), endMax: Math.max(...timestampEnds),
         } : null,
-        averageHandlerWaitMs: Number((uiResults.requests.reduce((sum, item) => sum + item.handlerWaitMs, 0) /
-          uiResults.requests.length).toFixed(1)),
+        averageHandlerWaitMs: uiResults.requests.length
+          ? Number((uiResults.requests.reduce((sum, item) => sum + item.handlerWaitMs, 0) /
+            uiResults.requests.length).toFixed(1)) : null,
+        streaming: STREAMING ? {
+          audioFrames: streamFrameEvents.length,
+          audioBytes: streamFrameEvents.reduce((sum, item) => sum + (item.bytes || 0), 0),
+          audioSeconds: Number((streamFrameEvents.reduce((sum, item) => sum + (item.bytes || 0), 0) /
+            4 / 16_000).toFixed(3)),
+          realtimeFactor: finalStreamEvent && streamFrameEvents.length
+            ? Number(((finalStreamEvent.at - streamFrameEvents[0].at) /
+              (streamFrameEvents.reduce((sum, item) => sum + (item.bytes || 0), 0) / 4 / 16_000 * 1000)).toFixed(4))
+            : null,
+          partials: uiResults.streamEvents.filter(item => item.type === "partial").length,
+          finals: uiResults.streamEvents.filter(item => item.type === "final").length,
+          captionRenderAfterMessageMs: summarize(streamCaptionEvents.map(item => item.captionRenderAt - item.at)),
+        } : null,
       },
       mobileLayout,
       captionUi: { statusAfterStop: uiResults.status, domUpdates: uiResults.captionChanges,
@@ -629,6 +764,7 @@ async function main() {
       audioCoverage: {
         fixtureSecondsPlayed: PLAY_SECONDS,
         asrRequests: uiResults.requests.length,
+        streamFrames: streamFrameEvents.length,
         successfulResponses: uiResults.requests.filter(item => item.status === 200).length,
         pendingSegmentsAfterStop: uiResults.pendingDepthAfterStop,
         providerDiagnostic: uiResults.diagnostic,
