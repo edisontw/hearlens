@@ -5,7 +5,15 @@ import { resampleLinear, validateEdisonLocalEndpoint } from "./edison-local-asr.
 const MODEL_ID = "qwen3-asr-0.6b-vllm";
 const SAMPLE_RATE = 16_000;
 const FRAME_SAMPLES = SAMPLE_RATE / 2;
-const MAX_CAPTURE_SECONDS = 15 * 60;
+const MAX_CAPTURE_SECONDS = 4 * 60 * 60;
+const MAX_LIVE_PREVIEW_CHARS = 1200;
+
+function livePreview(text) {
+  if (text.length <= MAX_LIVE_PREVIEW_CHARS) return text;
+  let tail = text.slice(-MAX_LIVE_PREVIEW_CHARS);
+  if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
+  return "…" + tail;
+}
 
 async function fetchJson(url, options = {}, timeoutMs = 15_000, fetchImpl = fetch) {
   const upstreamSignal = options.signal;
@@ -47,9 +55,13 @@ export async function ensureQwenVllmLoaded({ endpoint, fetchImpl = fetch, signal
   }
   onStatus({ providerId: "edison-qwen3-stream", state: "loading",
     label: "Edison 正在檢查 GPU 並載入 Qwen3-ASR-0.6B…" });
-  await fetchJson(endpoint + `/api/v1/asr/models/${MODEL_ID}/load`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
-  }, timeoutMs, fetchImpl);
+  const alreadyLoading = state.qwen3_vllm?.state === "model_loading" &&
+    state.qwen3_vllm?.model_id === MODEL_ID;
+  if (!alreadyLoading) {
+    await fetchJson(endpoint + `/api/v1/asr/models/${MODEL_ID}/load`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
+    }, timeoutMs, fetchImpl);
+  }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     state = await readStatus();
@@ -94,6 +106,8 @@ export class EdisonQwen3StreamProvider {
     this.audioContext = null;
     this.sourceNode = null;
     this.processorNode = null;
+    this.captureDraining = false;
+    this.captureFlushResolve = null;
     this.zeroGainNode = null;
     this.audioPipeline = null;
     this.socket = null;
@@ -181,12 +195,43 @@ export class EdisonQwen3StreamProvider {
       this.audioContext = context;
       if (context.state === "suspended") await context.resume();
       this.sourceNode = context.createMediaStreamSource(stream);
-      this.processorNode = context.createScriptProcessor(2048, 2, 1);
+      if (context.audioWorklet && typeof window.AudioWorkletNode === "function") {
+        try {
+          await context.audioWorklet.addModule(new URL("./edison-qwen-capture-worklet.mjs", import.meta.url));
+          if (generation !== this.generation || this.stopping) {
+            await this.releaseCapture();
+            return;
+          }
+          const node = new window.AudioWorkletNode(context, "edison-qwen-capture", {
+            numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+          });
+          node.port.onmessage = ({ data }) => {
+            if (data?.type === "samples") {
+              try {
+                this.processChannels(data.channels, context.sampleRate, generation);
+              } finally {
+                for (const channel of data.channels) channel.fill(0);
+                node.port.postMessage({ type: "ack" });
+              }
+            } else if (data?.type === "flushed") {
+              this.captureFlushResolve?.();
+            } else if (data?.type === "overflow") {
+              void this.fail(new Error("音訊擷取佇列已滿，Qwen 串流已停止以避免漏字。"), "qwen-capture-overflow");
+            }
+          };
+          this.processorNode = node;
+          this.debug("capture-worklet");
+        } catch (error) {
+          this.debug("capture-worklet-unavailable", error?.name || "Error");
+        }
+      }
+      if (!this.processorNode) {
+        throw new Error("此瀏覽器無法使用 AudioWorklet 擷取 Qwen 音訊；請選擇既有本機 ASR。");
+      }
       this.zeroGainNode = context.createGain();
       this.zeroGainNode.gain.value = 0;
       this.audioPipeline = createEdisonAudioPipeline({ inputMode: this.inputMode,
         inputGain: this.inputGain, normalizationConfig: this.normalizationConfig });
-      this.processorNode.onaudioprocess = event => this.processAudio(event, context.sampleRate, generation);
       this.sourceNode.connect(this.processorNode);
       this.processorNode.connect(this.zeroGainNode);
       this.zeroGainNode.connect(context.destination);
@@ -215,7 +260,7 @@ export class EdisonQwen3StreamProvider {
       return;
     }
     if (message.type === "partial") {
-      const text = String(message.text || "");
+      const text = livePreview(String(message.text || ""));
       this.lastPartial = text;
       this.onPartial({ providerId: this.id, text, timestamp: Date.now() });
       return;
@@ -235,19 +280,15 @@ export class EdisonQwen3StreamProvider {
     }
   }
 
-  processAudio(event, sourceRate, generation) {
-    if (!this.active || this.stopping || generation !== this.generation) return;
-    const channels = [];
-    for (let index = 0; index < Math.max(1, event.inputBuffer.numberOfChannels || 1); index += 1) {
-      channels.push(event.inputBuffer.getChannelData(index));
-    }
+  processChannels(channels, sourceRate, generation) {
+    if (((!this.active || this.stopping) && !this.captureDraining) || generation !== this.generation) return;
     const isMuted = this.audioTracks.some(track => track.muted === true);
     const input = isMuted ? channels.map(channel => new Float32Array(channel.length)) : channels;
     const samples = this.audioPipeline.process(input, sourceRate, resampleLinear).samples;
     if (!samples.length) return;
     this.totalSamples += samples.length;
     if (this.totalSamples > MAX_CAPTURE_SECONDS * SAMPLE_RATE) {
-      void this.fail(new Error("Qwen 即時字幕已達 15 分鐘上限；停止後可重新開始。"), "capture-limit");
+      void this.fail(new Error("Qwen 即時字幕已達 4 小時上限；停止後可重新開始。"), "capture-limit");
       return;
     }
     const merged = new Float32Array(this.buffer.length + samples.length);
@@ -278,8 +319,28 @@ export class EdisonQwen3StreamProvider {
       return;
     }
     this.stopping = true;
-    this.active = false;
     this.startAbort?.abort();
+    if (this.processorNode?.port) {
+      this.captureDraining = true;
+      let timer;
+      let flushed = false;
+      try {
+        flushed = await new Promise(resolve => {
+          this.captureFlushResolve = () => resolve(true);
+          timer = setTimeout(() => resolve(false), 1000);
+          this.processorNode.port.postMessage({ type: "flush" });
+        });
+      } finally {
+        clearTimeout(timer);
+        this.captureFlushResolve = null;
+        this.captureDraining = false;
+      }
+      if (!flushed || !this.active) {
+        if (this.active) await this.fail(new Error("音訊擷取未能完整清除，串流已停止。"), "qwen-capture-flush");
+        return;
+      }
+    }
+    this.active = false;
     if (this.buffer.length) this.sendFrame(this.buffer);
     this.buffer = new Float32Array();
     const socket = this.socket;
@@ -330,6 +391,10 @@ export class EdisonQwen3StreamProvider {
   }
 
   async releaseCapture() {
+    this.buffer.fill(0);
+    this.buffer = new Float32Array();
+    this.lastPartial = "";
+    this.totalSamples = 0;
     const stream = this.stream;
     this.stream = null;
     for (const track of stream?.getTracks?.() ?? []) {
@@ -337,6 +402,22 @@ export class EdisonQwen3StreamProvider {
     }
     const context = this.audioContext;
     this.audioContext = null;
+    const port = this.processorNode?.port;
+    if (port) {
+      let timer;
+      try {
+        await new Promise(resolve => {
+          const previous = port.onmessage;
+          port.onmessage = event => {
+            if (event.data?.type === "discarded") resolve();
+            else previous?.call(port, event);
+          };
+          timer = setTimeout(resolve, 250);
+          port.postMessage({ type: "discard" });
+        });
+      } catch {}
+      finally { clearTimeout(timer); port.close(); }
+    }
     this.processorNode?.disconnect?.();
     this.sourceNode?.disconnect?.();
     this.zeroGainNode?.disconnect?.();

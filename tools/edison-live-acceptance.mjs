@@ -27,6 +27,10 @@ const MAX_SEGMENT_SECONDS = Number(argValue("--max-segment-seconds") || DEFAULT_
 const MODEL = argValue("--model") || "whisper-large-v3-turbo";
 const PROVIDER = argValue("--provider") || "edison-local-asr";
 const STREAMING = PROVIDER === "edison-qwen3-stream";
+const STREAM_PROFILE = argValue("--stream-profile");
+if (STREAM_PROFILE && !["baseline", "responsive", "low_latency"].includes(STREAM_PROFILE)) {
+  throw new Error("Unsupported Qwen stream profile");
+}
 const INPUT_SCALE = Number(argValue("--input-scale") || 1);
 const ALLOW_BUSY = process.argv.includes("--allow-busy");
 const BROWSER_EXECUTABLE = argValue("--browser-executable") || process.env.HEARLENS_BROWSER_EXECUTABLE || null;
@@ -229,13 +233,37 @@ async function main() {
       await route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8",
         body: "export default { Converter: () => text => text };" });
     });
-    await context.addInitScript(({ fixtureUrl, fixturePlaySeconds, fixtureInputScale }) => {
+    await context.addInitScript(({ fixtureUrl, fixturePlaySeconds, fixtureInputScale, streamProfile }) => {
       window.__fixtureGetUserMediaCalls = 0;
       window.__fixtureContexts = [];
       window.__fixtureSourceEnded = false;
       window.__fixturePlaybackStartedAt = null;
       window.__qwenStreamEvents = [];
       window.__qwenSocketMessages = [];
+      window.__qwenCaptureStats = null;
+      if (typeof window.AudioWorkletNode === "function") {
+        const NativeAudioWorkletNode = window.AudioWorkletNode;
+        window.AudioWorkletNode = new Proxy(NativeAudioWorkletNode, {
+          construct(target, args) {
+            const node = new target(...args);
+            if (args[1] === "edison-qwen-capture") {
+              const context = args[0];
+              const initialAt = performance.now();
+              const initialTime = context.currentTime;
+              const transitions = [];
+              context.addEventListener("statechange", () => transitions.push({
+                state: context.state, atMs: performance.now() - initialAt, time: context.currentTime,
+              }));
+              node.port.addEventListener("message", event => {
+                if (event.data?.type !== "flushed") return;
+                window.__qwenCaptureStats = { ...event.data.stats, contextTime: context.currentTime,
+                  wallMs: performance.now() - initialAt, initialTime, transitions };
+              });
+            }
+            return node;
+          },
+        });
+      }
       const NativeWebSocket = window.WebSocket;
       window.WebSocket = new Proxy(NativeWebSocket, {
         construct(target, args) {
@@ -245,7 +273,13 @@ async function main() {
             const entry = { direction: "sent", at: performance.now(),
               bytes: typeof data === "string" ? data.length : data?.byteLength ?? null };
             if (typeof data === "string") {
-              try { entry.message = JSON.parse(data); } catch {}
+              try {
+                entry.message = JSON.parse(data);
+                if (entry.message.op === "start" && streamProfile) {
+                  entry.message.profile = streamProfile;
+                  data = JSON.stringify(entry.message);
+                }
+              } catch {}
             } else {
               entry.binary = true;
               window.__qwenStreamEvents.push({ type: "audio-frame", at: entry.at, bytes: entry.bytes });
@@ -257,9 +291,10 @@ async function main() {
             if (typeof event.data !== "string") return;
             try {
               const message = JSON.parse(event.data);
-              window.__qwenSocketMessages.push({ direction: "received", at: performance.now(), message });
+              window.__qwenSocketMessages.push({ direction: "received", at: performance.now(),
+                message: { type: message.type, timings: message.timings } });
               if (["started", "partial", "final", "error"].includes(message.type)) {
-                window.__qwenStreamEvents.push({ type: message.type, text: String(message.text || ""),
+                window.__qwenStreamEvents.push({ type: message.type, text: Boolean(message.text),
                   at: performance.now(), captionRenderAt: null });
               }
             } catch {}
@@ -273,7 +308,7 @@ async function main() {
         value: async constraints => {
           if (!constraints?.audio || constraints.video) throw new Error("Unexpected media constraints");
           window.__fixtureGetUserMediaCalls += 1;
-          const audioContext = new AudioContext({ sampleRate: 24_000 });
+          const audioContext = new AudioContext({ latencyHint: "interactive" });
           window.__fixtureContexts.push(audioContext);
           const response = await fetch(fixtureUrl, { cache: "no-store" });
           if (!response.ok) throw new Error("Cannot load the HearLens acceptance WAV fixture");
@@ -301,8 +336,24 @@ async function main() {
               // Leave a small tail so the runner can stop cleanly before the
               // virtual microphone track itself ends.
               const playbackStartedAt = performance.now();
+              const audioStartTime = audioContext.currentTime;
               source.start(0, 0, source.loop ? fixturePlaySeconds + 5 :
                 Math.min(audioBuffer.duration, fixturePlaySeconds + 5));
+              window.__fixturePlaybackPosition = () => {
+                const observedAt = performance.now();
+                const position = Math.max(0, audioContext.currentTime - audioStartTime);
+                const duration = audioBuffer.duration;
+                const cycles = source.loop ? Math.floor(position / duration) : 0;
+                const remainder = source.loop ? position % duration : Math.min(position, duration);
+                const channels = Array.from({ length: audioBuffer.numberOfChannels },
+                  (_, index) => audioBuffer.getChannelData(index));
+                const tail = remainder > 0 ? detectFixtureActivity(channels, audioBuffer.sampleRate,
+                  { maximumSeconds: remainder }) : null;
+                const last = tail?.detected ? cycles * duration + tail.lastActiveEndSeconds :
+                  cycles > 0 ? (cycles - 1) * duration + window.__fixtureActivity.lastActiveEndSeconds : null;
+                return { observedAt, position, sampleRate: audioContext.sampleRate,
+                  lastActivityEnd: last };
+              };
               window.__fixturePlaybackStartedAt = playbackStartedAt;
               window.__fixturePlaybackStarted = true;
             }, 750);
@@ -317,7 +368,7 @@ async function main() {
           return destination.stream;
         },
       });
-    }, { fixtureUrl: FIXTURE_URL, fixturePlaySeconds: PLAY_SECONDS, fixtureInputScale: INPUT_SCALE });
+    }, { fixtureUrl: FIXTURE_URL, fixturePlaySeconds: PLAY_SECONDS, fixtureInputScale: INPUT_SCALE, streamProfile: STREAM_PROFILE });
 
     primaryPage = await context.newPage();
     const remoteRequests = [];
@@ -345,9 +396,13 @@ async function main() {
       window.__pendingDepthSamples = [];
       window.__queuedSegmentAudioSeconds = 0;
       window.__seenPendingLogLines = new Set();
+      window.__qwenCaptureWorklet = false;
       window.__statusChanges = [];
       const sttLog = document.querySelector("#stt-log");
       new MutationObserver(() => {
+        if (/\bcapture-worklet(?!-unavailable)\b/.test(sttLog?.textContent || "")) {
+          window.__qwenCaptureWorklet = true;
+        }
         for (const line of (sttLog?.textContent || "").split("\n")) {
           if (window.__seenPendingLogLines.has(line)) continue;
           window.__seenPendingLogLines.add(line);
@@ -424,6 +479,10 @@ async function main() {
       };
     }, EDISON_ORIGIN);
 
+    await primaryPage.locator("#start").evaluate(button => {
+      button.addEventListener("click", () => { window.__acceptanceStartClickAt = performance.now(); },
+        { capture: true, once: true });
+    });
     await primaryPage.locator("#start").click();
     await primaryPage.waitForFunction(() => window.__fixturePlaybackStarted === true ||
       document.querySelector("#status")?.dataset.state === "error", null, { timeout: 600_000 });
@@ -449,6 +508,7 @@ async function main() {
         Math.max(0, performance.now() - window.__fixturePlaybackStartedAt));
       await primaryPage.waitForTimeout(Math.max(0, PLAY_SECONDS * 1000 - elapsedMs));
     }
+    const fixtureEndObservation = await primaryPage.evaluate(() => window.__fixturePlaybackPosition?.() ?? null);
     if (await primaryPage.locator("#stop").isEnabled()) await primaryPage.locator("#stop").click();
     await primaryPage.waitForFunction(() => ["idle", "error"].includes(
       document.querySelector("#status")?.dataset.state),
@@ -464,6 +524,9 @@ async function main() {
       fixtureDurationSeconds: window.__fixtureDurationSeconds,
       sourceEndedEvent: window.__fixtureSourceEnded,
       playbackStartedAt: window.__fixturePlaybackStartedAt,
+      qwenCaptureWorklet: window.__qwenCaptureWorklet === true,
+      qwenCaptureStats: window.__qwenCaptureStats,
+      startClickAt: window.__acceptanceStartClickAt,
       fixtureActivity: window.__fixtureActivity,
       statusChanges: window.__statusChanges,
       captionRenderSamples: window.__captionRenderSamples,
@@ -609,6 +672,14 @@ async function main() {
     const requestLatencies = uiResults.requests.map(item => item.requestMs);
     const streamFrameEvents = uiResults.streamEvents.filter(item => item.type === "audio-frame");
     const streamCaptionEvents = captionRenderedRequests;
+    const sentFrames = uiResults.socketMessages.filter(item => item.direction === "sent" && item.binary);
+    const timingMessages = uiResults.socketMessages.filter(item => item.direction === "received" && item.message?.timings);
+    const decodedMessages = timingMessages.filter(item => item.message.type !== "final" &&
+      sentFrames[item.message.timings.frame - 1]);
+    const roundTrips = decodedMessages.map(item => item.at - sentFrames[item.message.timings.frame - 1].at);
+    const loopbackResidual = decodedMessages.map(item => Math.max(0,
+      item.at - sentFrames[item.message.timings.frame - 1].at - item.message.timings.server_processing_ms));
+    const finalTiming = timingMessages.findLast(item => item.message.type === "final")?.message.timings;
     const stages = {};
     for (const request of uiResults.requests) {
       for (const [name, value] of Object.entries(request.pipelineTimings || {})) {
@@ -624,7 +695,10 @@ async function main() {
         Math.max(0, Math.floor((PLAY_SECONDS - uiResults.fixtureActivity.lastActiveEndSeconds) /
           uiResults.fixtureDurationSeconds)) * uiResults.fixtureDurationSeconds
       : uiResults.fixtureActivity.lastActiveEndSeconds;
-    const fixtureActivityEndAt = uiResults.playbackStartedAt + lastActivityEndSeconds * 1000;
+    const fixtureActivityEndAt = STREAMING && Number.isFinite(fixtureEndObservation?.lastActivityEnd)
+      ? fixtureEndObservation.observedAt -
+        (fixtureEndObservation.position - fixtureEndObservation.lastActivityEnd) * 1000
+      : uiResults.playbackStartedAt + lastActivityEndSeconds * 1000;
     const firstCaptionAt = Math.min(...captionRenderedRequests.map(item => item.captionRenderAt));
     const finalCaptionAt = Math.max(...captionRenderedRequests.map(item => item.captionRenderAt));
     const firstCaptionRequest = captionRenderedRequests.reduce((first, item) =>
@@ -647,6 +721,10 @@ async function main() {
       method: STREAMING
         ? "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; Qwen partial/final times are linked to caption DOM mutations"
         : "Same Chromium performance.now clock; fixture activity is a 20 ms multichannel RMS proxy at or above -45 dBFS for at least 80 ms; caption time is a MutationObserver update after a successful Edison response",
+      startClickToFirstCaptionMs: Number.isFinite(uiResults.startClickAt)
+        ? Number((firstCaptionAt - uiResults.startClickAt).toFixed(1)) : null,
+      startClickToPlaybackMs: Number.isFinite(uiResults.startClickAt)
+        ? Number((uiResults.playbackStartedAt - uiResults.startClickAt).toFixed(1)) : null,
       fixtureActivityToFirstCaptionMs: Number((firstCaptionAt - fixtureActivityStartAt).toFixed(1)),
       lastFixtureActivityToFinalCaptionMs: Number((finalCaptionAtObserved - fixtureActivityEndAt).toFixed(1)),
       lastFixtureActivityToFinalMessageMs: STREAMING && finalStreamEvent
@@ -669,7 +747,7 @@ async function main() {
         : Number.isFinite(firstCaptionRequest?.captionRenderMs) ? Number(firstCaptionRequest.captionRenderMs.toFixed(1)) : null,
       firstCaptionFromSuccessfulResponseCount: captionRenderedRequests.length,
       activityStartSeconds: uiResults.fixtureActivity.firstActiveStartSeconds,
-      activityEndSeconds: lastActivityEndSeconds,
+      activityEndSeconds: fixtureEndObservation?.lastActivityEnd ?? lastActivityEndSeconds,
       statusAfterStop: uiResults.statusState,
       pendingSegmentsAfterStop: STREAMING ? 0 : uiResults.pendingDepthAfterStop,
     };
@@ -694,6 +772,8 @@ async function main() {
       explicitProvider: uiResults.provider,
       fixture: { id: FIXTURE_PATH.split(/[\\/]/).at(-1), sha256: fixtureSha256,
         sourceDurationSeconds: uiResults.fixtureDurationSeconds, playedSeconds: PLAY_SECONDS,
+        playbackAudioClockSeconds: fixtureEndObservation?.position ?? null,
+        playbackSampleRate: fixtureEndObservation?.sampleRate ?? null,
         inputAmplitudeScale: INPUT_SCALE, activity: uiResults.fixtureActivity },
       e2eLatency,
       vadSegments: uiResults.requests.length,
@@ -740,6 +820,17 @@ async function main() {
           ? Number((uiResults.requests.reduce((sum, item) => sum + item.handlerWaitMs, 0) /
             uiResults.requests.length).toFixed(1)) : null,
         streaming: STREAMING ? {
+          profile: STREAM_PROFILE || "service_default",
+          inferenceMs: finalTiming?.inference_ms ?? null,
+          inferenceRtf: finalTiming?.audio_seconds > 0 ? Number((finalTiming.inference_ms / (finalTiming.audio_seconds * 1000)).toFixed(4)) : null,
+          decodedChunks: finalTiming?.decoded_chunks ?? null,
+          bridgeQueueMs: finalTiming?.bridge_queue_ms ?? null,
+          maxBacklogMs: finalTiming?.max_backlog_ms ?? null,
+          frameResponseRoundTripMs: summarize(roundTrips),
+          loopbackAndSchedulingResidualMs: summarize(loopbackResidual),
+          frameBufferMs: 500,
+          captureWorklet: uiResults.qwenCaptureWorklet,
+          captureStats: uiResults.qwenCaptureStats,
           audioFrames: streamFrameEvents.length,
           audioBytes: streamFrameEvents.reduce((sum, item) => sum + (item.bytes || 0), 0),
           audioSeconds: Number((streamFrameEvents.reduce((sum, item) => sum + (item.bytes || 0), 0) /
@@ -838,6 +929,15 @@ async function main() {
     if (cleanupFailureIds.length) process.exitCode = 1;
     if (report && !report.cleanup?.allDeleted) process.exitCode = 1;
     if (report && report.captionUi?.state !== "idle") process.exitCode = 1;
+    if (report && STREAMING) {
+      const audioSeconds = report.edisonApi.streaming.audioSeconds;
+      const audioClock = report.fixture.playbackAudioClockSeconds;
+      if (!report.edisonApi.streaming.captureWorklet || audioSeconds < PLAY_SECONDS - Math.max(1, PLAY_SECONDS * 0.01) ||
+          (Number.isFinite(audioClock) && audioClock < PLAY_SECONDS - Math.max(1, PLAY_SECONDS * 0.01))) {
+        process.stderr.write("Qwen capture worklet or audio coverage verification failed.\n");
+        process.exitCode = 1;
+      }
+    }
   }
 }
 
