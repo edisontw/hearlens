@@ -1,19 +1,19 @@
-import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261216-qwen3-vllm2";
-import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261216-qwen3-vllm2";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261216-qwen3-vllm2";
-import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261216-qwen3-vllm2";
-import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261216-qwen3-vllm2";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261216-qwen3-vllm2";
-import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261216-qwen3-vllm2";
+import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261217-qwen-usb1";
+import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261217-qwen-usb1";
+import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261217-qwen-usb1";
+import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261217-qwen-usb1";
+import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261217-qwen-usb1";
+import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261217-qwen-usb1";
+import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261217-qwen-usb1";
 import {
   assertCaptionSessionCurrent,
   shouldInterruptForPageEvent,
-} from "./caption-lifecycle.mjs?v=20261216-qwen3-vllm2";
-import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection, validateEdisonQwenStreamEndpoint } from "./stt/provider.js?v=20261216-qwen3-vllm2";
+} from "./caption-lifecycle.mjs?v=20261217-qwen-usb1";
+import { createSttProvider, describeSttCapabilities, resolveSttProviderId, STT_PROVIDER_IDS, validateEdisonLocalSelection, validateEdisonQwenStreamEndpoint } from "./stt/provider.js?v=20261217-qwen-usb1";
 import {
   ensureTaiwanTraditionalDisplay,
   toTaiwanTraditional,
-} from "./zh-display.js?v=20261216-qwen3-vllm2";
+} from "./zh-display.js?v=20261217-qwen-usb1";
 import {
   currentCaptionText,
   retainedCaptionText,
@@ -21,38 +21,38 @@ import {
   recentTranscriptText,
   completeSessionTranscriptText,
   relativeTranscriptTime,
-} from "./transcript-window.mjs?v=20261216-qwen3-vllm2";
+} from "./transcript-window.mjs?v=20261217-qwen-usb1";
 import {
   CAPTION_SIZE_LEVELS,
   captionSizePixels,
   normalizeCaptionSizeLevel,
-} from "./caption-size.mjs?v=20261216-qwen3-vllm2";
+} from "./caption-size.mjs?v=20261217-qwen-usb1";
 import {
   captionLatencySnapshot,
   createCaptionLatencyTelemetry,
   markFirstAudioChunk,
   markFirstFinal,
   markFirstPartial,
-} from "./caption-latency.mjs?v=20261216-qwen3-vllm2";
+} from "./caption-latency.mjs?v=20261217-qwen-usb1";
 import {
   captureAudioConstraints,
-} from "./stt/providers/capture-profile.mjs?v=20261216-qwen3-vllm2";
-import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261216-qwen3-vllm2";
-import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261216-qwen3-vllm2";
-import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261216-qwen3-vllm2";
+} from "./stt/providers/capture-profile.mjs?v=20261217-qwen-usb1";
+import { enumerateAudioInputs } from "./stt/providers/input-devices.mjs?v=20261217-qwen-usb1";
+import { createEdisonAudioPipeline, encodeFloatWav, resamplePcm } from "./stt/providers/edison-audio-pipeline.mjs?v=20261217-qwen-usb1";
+import { submitEdisonAudio, validateEdisonLocalEndpoint } from "./stt/providers/edison-local-asr.mjs?v=20261217-qwen-usb1";
 import {
   QUICK_PRESETS,
   isAndroidPlatform,
   parseCaptureOverride,
   resolveQuickPreset,
-} from "./stt/providers/quick-presets.mjs?v=20261216-qwen3-vllm2";
+} from "./stt/providers/quick-presets.mjs?v=20261217-qwen-usb1";
 import {
   clearAdvancedTuningParams,
   resolveAdvancedTuning,
   writeAdvancedTuningParams,
-} from "./stt/providers/tuning-profile.mjs?v=20261216-qwen3-vllm2";
+} from "./stt/providers/tuning-profile.mjs?v=20261217-qwen-usb1";
 
-const BUILD_ID = "20261216-qwen3-vllm2";
+const BUILD_ID = "20261217-qwen-usb1";
 const DEFAULT_GEMINI_TOKEN_URL = "https://edison.pepepow.net/token";
 const ROLLING_WINDOW_MS = 30_000;
 const CAPTION_REFRESH_MS = 1_000;
@@ -129,6 +129,7 @@ const els = {
   inputLowLevelWarning: document.querySelector("#input-low-level-warning"),
   backgroundListening: document.querySelector("#background-listening"),
   edisonBetaNote: document.querySelector("#edison-beta-note"),
+  edisonQwenAccessNote: document.querySelector("#edison-qwen-access-note"),
   stop: document.querySelector("#stop"),
   recall: document.querySelector("#recall"),
   recallRecent: document.querySelector("#recall-recent"),
@@ -200,6 +201,14 @@ function syncRecognitionProviderControls() {
   if (els.edisonModelControls) els.edisonModelControls.hidden = !local;
   if (els.edisonInputControls) els.edisonInputControls.hidden = !(local || qwenStream);
   if (els.edisonBetaNote) els.edisonBetaNote.hidden = !local;
+  if (els.edisonQwenAccessNote) {
+    const localPage = window.location.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    els.edisonQwenAccessNote.hidden = !qwenStream;
+    els.edisonQwenAccessNote.textContent = localPage
+      ? "Qwen 串流只連線至本機 Edison。Android 可使用已授權的 USB 偵錯，將 8080 與 8765 轉送至電腦後，在手機開啟 localhost:8080。"
+      : "公開頁面無法連接本機 Edison。請在執行 Edison 的電腦啟動 HearLens 本機網站，透過已授權 USB 偵錯轉送 8080 與 8765，再於手機開啟 http://localhost:8080/?stt=edison-qwen3-stream。";
+  }
   if (els.sttPrivacyNotice) els.sttPrivacyNotice.textContent = captionSttPrivacyNotice(runtimeSttConfig.provider);
 }
 
