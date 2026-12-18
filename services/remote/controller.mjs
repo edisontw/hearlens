@@ -4,7 +4,9 @@ import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ServiceManager } from "./service-manager.mjs";
 import { readConfig, inspectDependencies, launchWebWorker } from "./runtime.mjs";
-import { createGateway } from "./gateway.mjs";
+import { createGateway, remoteSettings } from "./gateway.mjs";
+import { serveRemoteAsset } from "./static-assets.mjs";
+import { shouldStopForIdle } from "./idle-policy.mjs";
 
 const index = process.argv.indexOf("--config");
 if (index < 0 || !process.argv[index + 1]) throw new Error("Missing --config.");
@@ -31,11 +33,13 @@ function localControl(request) {
     equalSecret(request.headers.authorization, "Bearer " + config.token);
 }
 let gateway;
+let lastActivity = Date.now();
 const manager = new ServiceManager({
   checkDependencies: start => inspectDependencies(config, start),
   launchWorker: () => launchWebWorker(config),
   onChange: state => {
     log("state=" + state.state);
+    if (state.state === "running") lastActivity = Date.now();
     if (["stopping", "stopped", "recovering", "error"].includes(state.state)) gateway?.closeConnections();
   },
 });
@@ -55,19 +59,25 @@ async function start() {
   const state = await manager.start();
   return { state: state.state, enabled: state.enabled };
 }
-function servePage(request, response) {
-  response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "x-content-type-options": "nosniff", "x-frame-options": "DENY",
-    "content-security-policy": "default-src 'none'; frame-ancestors 'none'" });
-  response.end(request.method === "HEAD" ? undefined :
-    "<!doctype html><html lang=\"zh-Hant\"><meta charset=\"utf-8\"><title>HearLens</title><h1>HearLens 私人服務</h1></html>");
+function servePage(request, response, mode, path) {
+  const origin = mode === "local" ? "http://127.0.0.1:" + gateway.localPort : remoteSettings(config)?.origin;
+  if (!origin) return false;
+  return serveRemoteAsset(request, response, path, origin);
 }
 gateway = createGateway({ config, isEnabled: () => manager.state === "running",
-  getStatus: status, start, stop, servePage });
+  getStatus: status, start, stop, servePage, onActivity: () => { lastActivity = Date.now(); } });
+const idleTimer = setInterval(() => {
+  if (shouldStopForIdle({ state: manager.state, activeStreams: gateway.activeStreams, lastActivity })) {
+    log("idle_stop");
+    void stop().catch(() => log("idle_stop_failed"));
+  }
+}, 30000);
+idleTimer.unref();
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(idleTimer);
   await stop();
   let remaining = 2;
   const closed = () => { if (--remaining === 0) process.exit(0); };

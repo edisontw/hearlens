@@ -63,3 +63,23 @@ node services/remote/live-stream-check.mjs
 ~~~
 
 Use the private HTTPS origin with the same checker to validate WSS after Tailscale is connected. The local Windows test used an existing synthetic six-second sample. Qwen loaded through Edison, the stream returned partials and a final result, and the Edison GPU lease was released. The initial cold load took approximately 235 seconds on this host. Private HTTPS and iPhone connectivity require Tailscale login and remain subject to real-device validation.
+
+
+## iPhone Safari 操作
+
+1. Windows 與 iPhone 的 Tailscale 使用同一帳號並保持連線。完成私人 Serve 設定後，在 Safari 開啟安裝腳本顯示的 HTTPS 網址。
+2. 點選「啟用服務」，待狀態顯示已啟用後點選「開始字幕」。首次載入模型可能需要數分鐘。Safari 會要求麥克風權限。
+3. 點選「停止字幕」以完成目前串流，或點選「關閉服務」停止 HearLens 專用資源。控制頁仍可重新啟用服務。
+4. 可在 Safari 分享選單選擇「加入主畫面」。控制頁需要持續連到私人網路。離開頁面或網路中斷時字幕會停止，恢復連線後需手動開始。
+
+頁面每 15 秒更新狀態。頁面不可見時停止查詢與麥克風擷取。無授權頁面活動且無進行中串流達 30 分鐘，控制程式會停止 HearLens 專用程序。控制頁繼續提供啟用功能。字幕只暫存在頁面記憶體，關閉服務或離開頁面會清除。音訊不寫入檔案，沒有雲端轉送。
+
+## 本機瀏覽器驗收
+
+下列命令會使用獨立的暫時 Chromium 設定檔、虛擬麥克風與現有 Edison GPU。執行前 HearLens 必須已停止。測試結束會關閉測試用瀏覽器並清理該設定檔。
+
+~~~powershell
+node services/remote/browser-acceptance.mjs --live
+~~~
+
+此測試涵蓋行動版視窗尺寸、服務啟停、WebSocket 音訊、模擬離線與重連。實際 iPhone Safari、行動網路及 Tailscale 私人 HTTPS 仍需實機驗證。停止 HearLens 不會停止 Edison 或其他專案的程序。共享模型及 GPU 由 Edison 管理。
