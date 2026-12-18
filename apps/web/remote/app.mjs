@@ -1,6 +1,13 @@
 import { EdisonQwen3StreamProvider } from "../stt/providers/edison-qwen3-stream.mjs";
 import { EdisonLocalAsrProvider } from "../stt/providers/edison-local-asr.mjs";
 import { CaptionDiagnostics } from "./diagnostics.mjs";
+import { CAPTURE_MODES } from "../stt/providers/capture-profile.mjs";
+
+// Match the platform predicate in the original quick presets without adding a gateway asset route.
+function isAndroidPlatform({ userAgent = "", platform = "" } = {}) {
+  return /\bAndroid\b/i.test(String(userAgent)) ||
+    /^android$/i.test(String(platform).trim());
+}
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(["connection", "service", "model", "gpu", "retry", "enable",
@@ -214,7 +221,11 @@ function startCaptions() {
   const Provider = activeMode === "quality" ? EdisonLocalAsrProvider : EdisonQwen3StreamProvider;
   const current = new Provider({
     endpoint: location.origin, sameOrigin: true, model: "qwen3-asr-1.7b-q8",
-    allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode, captureMode: "raw",
+    allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode,
+    captureMode: activeMode === "quality" && isAndroidPlatform({
+      userAgent: navigator.userAgent || "",
+      platform: navigator.userAgentData?.platform || navigator.platform || "",
+    }) ? CAPTURE_MODES.VOICE : CAPTURE_MODES.RAW,
     onStatus: item => {
       if (provider !== current) return;
       if (item.state === "loading") activity = "正在載入 Qwen 模型，請保持頁面開啟。";
