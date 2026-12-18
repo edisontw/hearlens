@@ -119,7 +119,6 @@ try {
   started = true;
   await click("enable");
   await until(async () => (await text("service")) === "已啟用", 200000, "enable service");
-  started = true;
   console.log("Mobile layout and service enable passed.");
   await click("listen");
   await until(async () => (await text("activity")) === "正在接收麥克風音訊。", 620000, "fake microphone stream");
@@ -139,7 +138,6 @@ try {
   started = true;
   await click("enable");
   await until(async () => (await text("service")) === "已啟用", 200000, "reenable");
-  started = true;
   await click("shutdown");
   await until(async () => (await text("service")) === "已關閉", 30000, "final shutdown");
   started = false;
