@@ -1,7 +1,8 @@
 import { request as httpRequest } from "node:http";
 import { remoteSettings } from "./access-origin.mjs";
 import { createPasswordSessions } from "./password-sessions.mjs";
-import { validLanguage } from "./settings.mjs";
+import { validLanguage, validCaptionMode } from "./settings.mjs";
+import { qualityModel, qualityLoadPath, batchPath, prepareBatchRequest, readBatchResult } from "./batch-gateway.mjs";
 export { remoteSettings } from "./access-origin.mjs";
 
 const model = "qwen3-asr-0.6b-vllm";
@@ -71,18 +72,30 @@ async function emptyObject(request) {
   if (!value || Array.isArray(value) || typeof value !== "object" || Object.keys(value).length) throw new Error("body");
 }
 function safeResult(path, data) {
-  if (path === "/health") return { status: data.status };
+  if (path === "/health") {
+    const transient = data.capabilities?.transient_transcription;
+    return { status: data.status, ...(transient ? { capabilities: { transient_transcription: {
+      available: transient.available === true, purged_before_response: transient.purged_before_response === true } } } : {}) };
+  }
   if (path === statusPath) {
     const q = data.qwen3_vllm || {};
-    const item = data.models?.find(entry => entry.id === model);
+    const models = (Array.isArray(data.models) ? data.models : [])
+      .filter(entry => [model, qualityModel].includes(entry.id))
+      .map(entry => ({ id: entry.id, available: entry.available === true, status: entry.status }));
+    const crispActive = data.active_model_id === qualityModel;
+    const crispLoading = data.loading_model_id === qualityModel;
     return { qwen3_vllm: { loaded: q.loaded === true, model_id: q.model_id, state: q.state },
-      models: item ? [{ id: model, available: item.available === true, status: item.status }] : [] };
+      status: crispActive || crispLoading || data.status === "error" ? data.status : "not_started",
+      active_model_id: crispActive ? qualityModel : null,
+      loading_model_id: data.loading_model_id ? (crispLoading ? qualityModel : "other") : null,
+      ...(data.status === "error" ? { last_error: "Edison 分段模型載入失敗，請檢查 GPU 狀態。" } : {}),
+      models };
   }
   return { state: data.state || "accepted" };
 }
 function upstreamFailure(path, status, detail) {
   if (status === 401 || status === 403) return { status: 502, error: "Edison 拒絕閘道來源，請檢查本機服務設定。" };
-  if (path !== loadPath) return { status, error: "Edison ASR 連線失敗（HTTP " + status + "）。" };
+  if (path !== loadPath && path !== qualityLoadPath) return { status, error: "Edison ASR 連線失敗（HTTP " + status + "）。" };
   if (status === 409) {
     const reason = typeof detail === "string" ? detail : "";
     if (/RAM|commit|記憶體/i.test(reason)) return { status, error: "Edison 的 Windows RAM 或 Commit 資源未達載入門檻，請釋放記憶體後重試。" };
@@ -189,7 +202,10 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       try {
         if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] || "")) throw new Error("body");
         body = await smallJson(request);
-        if (!body || Array.isArray(body) || Object.keys(body).length !== 2 || !validLanguage(body.languageMode) || typeof body.password !== "string") throw new Error("body");
+        if (!body || Array.isArray(body) || ![2, 3].includes(Object.keys(body).length) ||
+            !validLanguage(body.languageMode) || typeof body.password !== "string" ||
+            Object.keys(body).some(key => !["password", "languageMode", "captionMode"].includes(key)) ||
+            (body.captionMode !== undefined && !validCaptionMode(body.captionMode))) throw new Error("body");
       } catch { return json(response, 400, { error: "字幕設定格式錯誤。" }); }
       let confirmation;
       try { confirmation = await sessions.confirm(body.password); }
@@ -198,7 +214,8 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       try {
         await refreshAccess();
         if (!sessions.lookup(request, mode, origin)) return json(response, 401, { error: "工作階段已失效。" });
-        return json(response, 200, await saveSettings(body.languageMode));
+        const captionMode = body.captionMode ?? (await getSettings()).captionMode ?? "live";
+        return json(response, 200, await saveSettings(body.languageMode, captionMode));
       } catch { return json(response, 503, { error: "無法儲存字幕設定。" }); }
     }
     if (path === "/api/control/status" && request.method === "GET") {
@@ -212,8 +229,59 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
         return json(response, 200, result);
       } catch (error) { return json(response, 503, { error: error.message || "服務操作失敗。" }); }
     }
+    if (path === batchPath && request.method === "POST") {
+      if (!isEnabled()) return json(response, 409, { error: "HearLens 服務尚未啟用。" });
+      let form;
+      try { form = await prepareBatchRequest(request); }
+      catch (error) { return json(response, error.status || 400, { error: "分段音訊格式或大小無效。" }); }
+      if (!isEnabled()) return json(response, 409, { error: "HearLens 服務已關閉。" });
+      const controller = new AbortController();
+      pending.add(controller);
+      const cancel = () => { if (!response.writableEnded) controller.abort(); };
+      response.once("close", cancel);
+      try {
+        const healthResponse = await fetch(upstreamUrl + "/api/v1/health", {
+          headers: { origin: target.origin }, redirect: "error",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
+        const health = healthResponse.ok ? await healthResponse.json() : null;
+        if (health?.capabilities?.transient_transcription?.available !== true ||
+            health?.capabilities?.transient_transcription?.purged_before_response !== true) {
+          return json(response, 503, { error: "Edison 未提供暫存清理保證，分段字幕未傳送。" });
+        }
+        if (!isEnabled() || controller.signal.aborted) return json(response, 409, { error: "HearLens 服務已關閉。" });
+        const result = await fetch(upstreamUrl + batchPath, { method: "POST", body: form,
+          headers: { origin: target.origin, accept: "application/json" }, redirect: "error",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]) });
+        if (!result.ok) return json(response, result.status === 401 || result.status === 403 ? 502 : result.status,
+          { error: "Edison 分段辨識失敗（HTTP " + result.status + "），請確認 GPU 狀態。" });
+        if (result.headers.get("x-edison-transient") !== "true") {
+          const id = result.headers.get("x-edison-task-id") || "";
+          let cleaned = false;
+          if (/^[0-9a-f]{32}$/.test(id)) {
+            const taskUrl = upstreamUrl + "/api/v1/tasks/" + id;
+            const options = { headers: { origin: target.origin }, redirect: "error", signal: AbortSignal.timeout(15000) };
+            try {
+              await fetch(taskUrl, { ...options, method: "DELETE" });
+              cleaned = (await fetch(taskUrl, { ...options, method: "GET" })).status === 404;
+            } catch {}
+          }
+          return json(response, 503, { error: cleaned
+            ? "Edison 未確認暫存契約，任務已清理，字幕已停止。"
+            : "Edison 未確認暫存清理，字幕已停止。請檢查 Edison 任務狀態。" });
+        }
+        const data = await readBatchResult(result);
+        response.setHeader("x-edison-transient", "true");
+        return json(response, 200, data);
+      } catch {
+        return json(response, 503, { error: "Edison 分段辨識或暫存清理未確認，字幕已停止。" });
+      } finally {
+        pending.delete(controller);
+        response.off("close", cancel);
+        onActivity();
+      }
+    }
     const allowed = (request.method === "GET" && ["/health", statusPath].includes(path)) ||
-      (request.method === "POST" && path === loadPath);
+      (request.method === "POST" && [loadPath, qualityLoadPath].includes(path));
     if (!allowed) return json(response, 404, { error: "Not found" });
     if (!isEnabled()) return json(response, 409, { error: "HearLens 服務尚未啟用。" });
     if (request.method === "POST") {

@@ -1,4 +1,6 @@
 import { EdisonQwen3StreamProvider } from "../stt/providers/edison-qwen3-stream.mjs";
+import { EdisonLocalAsrProvider } from "../stt/providers/edison-local-asr.mjs";
+import { CaptionDiagnostics } from "./diagnostics.mjs";
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries(["connection", "service", "model", "gpu", "retry", "enable",
@@ -6,12 +8,30 @@ const ui = Object.fromEntries(["connection", "service", "model", "gpu", "retry",
   .map(id => [id, element(id)]));
 const stateNames = { stopped: "已關閉", starting: "啟用中", running: "已啟用",
   stopping: "關閉中", recovering: "復原中", error: "異常" };
-let status = null, connected = false, busy = false, provider = null, authenticated = false;
+let status = null, connected = false, busy = false, provider = null, authenticated = false, settingsSaving = false;
 const loginPanel = element("login-panel"), loginForm = element("login-form"), passwordInput = element("password");
 const loginButton = element("login"), loginMessage = element("login-message"), protectedPanel = element("protected");
 const settingsForm = element("settings-form"), languageInput = element("language");
 const settingsPassword = element("settings-password"), settingsMessage = element("settings-message");
-let languageMode = "zh";
+let languageMode = "zh", captionMode = "live", activeMode = null;
+const modeInput = element("caption-mode");
+const diagnostics = new CaptionDiagnostics();
+const eventNames = { start: "開始", caption: "字幕延遲", interruption: "中斷", stop: "停止" };
+function record(type, details = {}) {
+  diagnostics.record(type, details);
+  const summary = diagnostics.summary();
+  element("latency-summary").textContent = summary.count
+    ? "延遲樣本 " + summary.count + " 筆，P95 " + summary.p95 + " ms。" : "尚無延遲資料。";
+  element("diagnostics").textContent = diagnostics.events.slice(-12).map(event =>
+    (event.elapsedMs / 1000).toFixed(1) + "s · " + (eventNames[event.type] || event.type) +
+    (event.code ? " · " + event.code : "") + (event.latencyMs !== null ? " · " + event.latencyMs + " ms" : "")
+  ).join("\n");
+}
+function resetDiagnostics() {
+  diagnostics.reset();
+  element("latency-summary").textContent = "尚無延遲資料。";
+  element("diagnostics").textContent = "";
+}
 let captionState = "idle", activity = "", errorMessage = "", partial = "", transcript = "";
 let statusRequest = null;
 
@@ -41,6 +61,9 @@ function setAuthenticated(value) {
     connected = false;
     settingsPassword.value = "";
     languageMode = "zh";
+    captionMode = "live";
+    activeMode = null;
+    resetDiagnostics();
   }
   authenticated = value;
   loginPanel.hidden = value;
@@ -55,6 +78,8 @@ async function loadSettings() {
       languageMode = settings.languageMode;
       languageInput.value = languageMode;
     }
+    captionMode = ["live", "quality"].includes(settings.captionMode) ? settings.captionMode : "live";
+    modeInput.value = captionMode;
     settingsMessage.textContent = "設定會在下次開始字幕時套用。";
   } catch (error) { settingsMessage.textContent = error.message; }
 }
@@ -83,14 +108,20 @@ function render() {
   const deps = status?.dependencies;
   ui.connection.textContent = connected ? "已連線" : "未連線";
   ui.service.textContent = connected ? (stateNames[status?.state] || "未知") : "無法查詢";
-  ui.model.textContent = !connected ? "無法查詢" : deps?.modelLoaded ? "Qwen 已載入" :
-    deps?.modelAvailable ? "Qwen 可載入" : "尚未就緒";
+  const quality = (activeMode || captionMode) === "quality";
+  const loaded = quality ? deps?.qualityModelLoaded : deps?.modelLoaded;
+  const available = quality ? deps?.qualityModelAvailable : deps?.modelAvailable;
+  const modelName = quality ? "Qwen 1.7B Q8" : "Qwen 0.6B";
+  ui.model.textContent = !connected ? "無法查詢" : loaded ? modelName + " 已載入" :
+    available ? modelName + " 可載入" : "尚未就緒";
+  element("mode-description").textContent = quality
+    ? "使用 Edison Qwen3-ASR 1.7B Q8 分段辨識" : "使用 Edison Qwen3-ASR 0.6B 即時串流";
   const gpu = deps?.gpu;
   ui.gpu.textContent = !connected ? "無法查詢" : gpu?.available ?
     gpu.name + (gpu.freeMiB != null ? " · 可用 " + Math.round(gpu.freeMiB) + " MiB" : "") : "尚未就緒";
   ui.retry.hidden = connected;
   ui.enable.disabled = !connected || busy || running || ["starting", "stopping", "recovering"].includes(status?.state);
-  ui.listen.disabled = !running || busy || captionState !== "idle";
+  ui.listen.disabled = !running || busy || settingsSaving || captionState !== "idle";
   ui["stop-listen"].disabled = captionState === "idle" || captionState === "stopping";
   ui.shutdown.disabled = !connected || busy || status?.state === "stopped";
   ui.activity.textContent = activity || (running ? "服務已啟用，可開始字幕。" :
@@ -112,6 +143,7 @@ function discardCapture() {
   const current = provider;
   provider = null;
   captionState = "idle";
+  activeMode = null;
   partial = "";
   if (current) void current.dispose().catch(() => {});
 }
@@ -165,17 +197,22 @@ async function serviceAction(action) {
 }
 
 function startCaptions() {
-  if (provider || busy || !connected || status?.state !== "running") return;
+  if (provider || busy || settingsSaving || !connected || status?.state !== "running") return;
   errorMessage = "";
   partial = "";
   captionState = "starting";
   activity = "正在啟動字幕，首次載入模型可能需要數分鐘。";
-  const current = new EdisonQwen3StreamProvider({
-    endpoint: location.origin, sameOrigin: true,
+  activeMode = captionMode;
+  resetDiagnostics();
+  record("start", { code: activeMode });
+  const Provider = activeMode === "quality" ? EdisonLocalAsrProvider : EdisonQwen3StreamProvider;
+  const current = new Provider({
+    endpoint: location.origin, sameOrigin: true, model: "qwen3-asr-1.7b-q8",
     allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode, captureMode: "raw",
     onStatus: item => {
       if (provider !== current) return;
       if (item.state === "loading") activity = "正在載入 Qwen 模型，請保持頁面開啟。";
+      if (item.state === "processing" && captionState === "listening") activity = "正在完成分段字幕。";
       if (item.state === "listening") {
         captionState = "listening";
         activity = "正在接收麥克風音訊。";
@@ -185,15 +222,18 @@ function startCaptions() {
     onPartial: item => {
       if (provider !== current) return;
       partial = item.text || "";
+      if (partial && Number.isFinite(item.latencyMs)) record("caption", { latencyMs: item.latencyMs, partial: true });
       render();
     },
     onFinal: item => {
       if (provider !== current) return;
+      if (Number.isFinite(item.latencyMs)) record("caption", { latencyMs: item.latencyMs });
       transcript = (transcript + (transcript ? "\n" : "") + item.text).slice(-60000);
       render();
     },
     onError: item => {
       if (provider !== current) return;
+      record("interruption", { code: item.code || "provider-error" });
       errorMessage = item.message || "字幕串流已中斷。";
       activity = "字幕已停止，可重新開始。";
       discardCapture();
@@ -210,6 +250,7 @@ function startCaptions() {
       loginMessage.textContent = "工作階段已失效，請重新登入。";
       return;
     }
+    record("interruption", { code: error.name === "NotAllowedError" ? "microphone-denied" : "startup-failed" });
     errorMessage = error.name === "NotAllowedError" ? "請允許 Safari 使用麥克風。" : error.message;
     activity = "字幕未啟動。";
     discardCapture();
@@ -226,12 +267,17 @@ async function stopCaptions() {
   try {
     if (current.active) await current.stop();
     else await current.dispose();
-  } catch (error) { errorMessage = error.message; }
+  } catch (error) {
+    errorMessage = error.message;
+    record("interruption", { code: "stop-failed" });
+  }
   finally {
     if (provider === current) {
       provider = null;
       captionState = "idle";
+      activeMode = null;
       partial = "";
+      record("stop", { code: "user-stop" });
       activity = "字幕已停止。";
       await current.dispose();
       render();
@@ -255,17 +301,23 @@ loginForm.addEventListener("submit", async event => {
 });
 settingsForm.addEventListener("submit", async event => {
   event.preventDefault();
-  const password = settingsPassword.value, selected = languageInput.value;
+  const password = settingsPassword.value, selected = languageInput.value, mode = modeInput.value;
   settingsPassword.value = "";
   const button = element("save-settings");
   button.disabled = true;
+  settingsSaving = true;
+  settingsMessage.textContent = "正在儲存設定。";
+  render();
   try {
-    const result = await request("/api/control/settings", "POST", 15000, { password, languageMode: selected });
+    const result = await request("/api/control/settings", "POST", 15000, { password, languageMode: selected, captionMode: mode });
     languageMode = result.languageMode;
+    captionMode = result.captionMode;
     languageInput.value = languageMode;
+    modeInput.value = captionMode;
+    render();
     settingsMessage.textContent = "設定已儲存，將在下次開始字幕時套用。";
   } catch (error) { settingsMessage.textContent = error.message; }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; settingsSaving = false; render(); }
 });
 element("logout").addEventListener("click", async () => {
   discardCapture();
@@ -285,12 +337,13 @@ window.addEventListener("online", () => { errorMessage = ""; void checkSession()
 window.addEventListener("offline", () => {
   connected = false;
   errorMessage = "裝置已離線。";
-  if (provider) { discardCapture(); activity = "字幕已停止。"; }
+  if (provider) { record("interruption", { code: "network-offline" }); discardCapture(); activity = "字幕已停止。"; }
   render();
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (provider) {
+      record("interruption", { code: "page-hidden" });
       discardCapture();
       activity = "頁面已離開，字幕已停止。返回後可重新開始。";
       render();

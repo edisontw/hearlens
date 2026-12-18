@@ -47,12 +47,12 @@ test("password protects control, ASR and WebSocket while the gateway limits upst
   const origin = "https://hearlens.example.test", host = "hearlens.example.test";
   const password = "synthetic fixture password 123";
   let config = { controlPort: 18443, accessOrigin: origin, password: await createPasswordRecord(password) };
-  let starts = 0, stops = 0, languageMode = "zh";
+  let starts = 0, stops = 0, languageMode = "zh", captionMode = "live";
   const gateway = createGateway({ config, getAuthConfig: async () => config,
     upstreamUrl: "http://127.0.0.1:" + upstreamPort, isEnabled: () => true,
     getStatus: async () => ({ state: "running" }),
-    getSettings: async () => ({ languageMode }),
-    saveSettings: async value => { languageMode = value; return { languageMode }; },
+    getSettings: async () => ({ languageMode, captionMode }),
+    saveSettings: async (value, mode) => { languageMode = value; captionMode = mode; return { languageMode, captionMode }; },
     start: async () => { starts++; return { state: "running" }; },
     stop: async () => { stops++; gateway.closeConnections(); return { state: "stopped" }; },
     servePage: (req, res) => res.end("page"),
@@ -97,7 +97,13 @@ test("password protects control, ASR and WebSocket while the gateway limits upst
       JSON.stringify({ languageMode: "invalid", password }))).status, 400);
     const saved = await send(port, "/api/control/settings", headers, "POST", JSON.stringify({ languageMode: "en", password }));
     assert.equal(saved.status, 200);
-    assert.deepEqual(JSON.parse(saved.body), { languageMode: "en" });
+    assert.deepEqual(JSON.parse(saved.body), { languageMode: "en", captionMode: "live" });
+    assert.equal((await send(port, "/api/control/settings", headers, "POST",
+      JSON.stringify({ languageMode: "en", captionMode: "quality", password: "wrong" }))).status, 401);
+    assert.equal(captionMode, "live");
+    assert.equal((await send(port, "/api/control/settings", headers, "POST",
+      JSON.stringify({ languageMode: "en", captionMode: "quality", password }))).status, 200);
+    assert.equal(captionMode, "quality");
     assert.equal(JSON.parse((await send(port, "/api/control/settings", headers)).body).languageMode, "en");
     const loadPath = "/api/v1/asr/models/qwen3-asr-0.6b-vllm/load";
     loadFailure = { status: 409, detail: "available physical RAM 不足（RAM 100/1000 MiB）；拒絕模型工作。" };

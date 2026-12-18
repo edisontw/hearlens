@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const assets = new Map([
   ["/", "apps/web/remote/index.html"],
-  ...["app.mjs", "style.css", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
+  ...["app.mjs", "diagnostics.mjs", "style.css", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
     .map(name => ["/remote/" + name, "apps/web/remote/" + name]),
   ...["edison-qwen3-stream.mjs", "edison-qwen-capture-worklet.mjs", "capture-profile.mjs",
     "edison-audio-pipeline.mjs", "edison-local-asr.mjs", "adaptive-vad.mjs", "input-audio.mjs"]

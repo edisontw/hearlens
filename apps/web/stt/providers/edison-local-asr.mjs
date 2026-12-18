@@ -89,8 +89,21 @@ export function validateEdisonLocalEndpoint(endpoint, pageUrl) {
   return target.origin;
 }
 
-export function validateEdisonLocalSelection({ endpoint, model, languageMode, pageUrl }) {
-  const baseUrl = validateEdisonLocalEndpoint(endpoint, pageUrl);
+export function validateEdisonGatewayEndpoint(endpoint, pageUrl, allowedOrigin = null) {
+  const page = new URL(pageUrl);
+  const target = new URL(endpoint);
+  const privateHttps = page.protocol === "https:" && allowedOrigin === page.origin;
+  const localPreview = page.protocol === "http:" && page.hostname === "127.0.0.1" && page.port === "18445";
+  if ((!privateHttps && !localPreview) || target.origin !== page.origin || target.username
+      || target.password || target.pathname !== "/" || target.search || target.hash) {
+    throw new Error("Edison 遠端字幕必須使用 HearLens 私人服務的同一來源。");
+  }
+  return target.origin;
+}
+
+export function validateEdisonLocalSelection({ endpoint, model, languageMode, pageUrl, sameOrigin = false, allowedOrigin }) {
+  const baseUrl = sameOrigin ? validateEdisonGatewayEndpoint(endpoint, pageUrl, allowedOrigin) :
+    validateEdisonLocalEndpoint(endpoint, pageUrl);
   if (!LOCAL_MODELS.has(model)) throw new Error("不支援所選的 Edison ASR 模型。");
   if (!["auto", "zh", "en"].includes(languageMode)) throw new Error("不支援所選的 Edison 語言模式。");
   return baseUrl;
@@ -144,16 +157,24 @@ export function encodeWav16kMono(chunks) {
 }
 
 export async function submitEdisonAudio({ endpoint, model, wav, language = "zh", fetchImpl = fetch, signal,
-  requestTimeoutMs = TRANSCRIPTION_REQUEST_TIMEOUT_MS }) {
+  requestTimeoutMs = TRANSCRIPTION_REQUEST_TIMEOUT_MS, transient = false }) {
   if (!LOCAL_MODELS.has(model)) throw new Error("不支援所選的 Edison ASR 模型。");
   if (!["auto", "zh", "en"].includes(language)) throw new Error("不支援所選的 Edison 語言模式。");
-  await checkEdisonHealth(endpoint, { fetchImpl, signal });
+  const health = await checkEdisonHealth(endpoint, { fetchImpl, signal });
+  if (transient) {
+    const capabilities = await health.json().catch(() => ({}));
+    if (capabilities.capabilities?.transient_transcription?.available !== true ||
+        capabilities.capabilities?.transient_transcription?.purged_before_response !== true) {
+      throw new Error("Edison 未提供暫存清理保證，分段字幕未傳送。");
+    }
+  }
   const form = new FormData();
   form.append("file", wav, "hearlens-local-capture.wav");
   form.append("model", model);
   form.append("language", language);
   form.append("response_format", "verbose_json");
   form.append("task_class", "interactive");
+  if (transient) form.append("transient", "true");
   const { response, result } = await fetchEdison(endpoint + "/v1/audio/transcriptions", {
     method: "POST",
     body: form,
@@ -169,7 +190,11 @@ export async function submitEdisonAudio({ endpoint, model, wav, language = "zh",
     }
   });
   if (!response.ok) {
-    throw new Error(typeof result?.detail === "string" ? result.detail : "Edison 本機轉錄失敗。");
+    throw new Error(typeof result?.detail === "string" ? result.detail :
+      typeof result?.error === "string" ? result.error : "Edison 本機轉錄失敗。");
+  }
+  if (transient && response.headers?.get("x-edison-transient") !== "true") {
+    throw new Error("Edison 未確認暫存清理，已停止字幕。");
   }
   if (typeof result?.text !== "string" || (!result.text.trim() && result.no_speech !== true)) {
     throw new Error("Edison 本機 ASR 沒有回傳逐字稿。");
@@ -229,7 +254,7 @@ export async function ensureEdisonModelLoaded({ endpoint, model, fetchImpl = fet
     signal,
   }, fetchImpl, requestTimeoutMs,
   async load => ({ load, loadResult: await readEdisonJson(load, "Edison 無法啟動模型載入。") }));
-  if (!load.ok) throw new Error(loadResult?.detail || "Edison 無法啟動模型載入。");
+  if (!load.ok) throw new Error(loadResult?.detail || loadResult?.error || "Edison 無法啟動模型載入。");
   if (loadResult?.state === "available") return { ...status, ...loadResult, status: "available", active_model_id: model };
 
   const deadline = Date.now() + timeoutMs;
@@ -252,6 +277,9 @@ export class EdisonLocalAsrProvider {
   constructor({
     endpoint = "http://127.0.0.1:8765",
     model = "breeze-asr-26-q5",
+    sameOrigin = false,
+    allowedOrigin = null,
+    fetchImpl = fetch,
     language = "zh-TW",
     languageMode = "zh",
     inputDeviceId = "",
@@ -269,6 +297,9 @@ export class EdisonLocalAsrProvider {
     this.label = "Edison 本機分段 ASR（Experimental）";
     this.endpoint = endpoint;
     this.model = model;
+    this.sameOrigin = sameOrigin === true;
+    this.allowedOrigin = allowedOrigin;
+    this.fetchImpl = this.sameOrigin ? (url, options) => fetchImpl(url, { ...options, credentials: "same-origin" }) : fetchImpl;
     this.language = language;
     this.languageMode = languageMode;
     this.inputDeviceId = String(inputDeviceId || "");
@@ -335,7 +366,8 @@ export class EdisonLocalAsrProvider {
   async start() {
     if (this.active) return;
     this.endpoint = validateEdisonLocalSelection({ endpoint: this.endpoint, model: this.model,
-      languageMode: this.languageMode, pageUrl: window.location.href });
+      languageMode: this.languageMode, pageUrl: window.location.href, sameOrigin: this.sameOrigin,
+      allowedOrigin: this.allowedOrigin });
     if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) {
       throw new Error("此瀏覽器無法建立本機麥克風音訊串流。");
     }
@@ -360,16 +392,40 @@ export class EdisonLocalAsrProvider {
     this.segmentId += 1;
     this.onStatus({ providerId: this.id, state: "connecting", label: this.label });
     try {
-      await checkEdisonHealth(this.endpoint, { signal: startupAbort.signal });
-      if (generation !== this.generation) return;
-      const modelState = await ensureEdisonModelLoaded({ endpoint: this.endpoint, model: this.model,
-        signal: startupAbort.signal, onStatus: this.onStatus });
-      if (generation !== this.generation || this.stopping) return;
+      let preparedCapture = null;
+      if (this.sameOrigin) {
+        // Safari needs the microphone and audio context requested in the button gesture.
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const context = new AudioContextClass();
+        this.audioContext = context;
+        const resumed = context.state === "suspended" ? context.resume() : Promise.resolve();
+        const microphone = navigator.mediaDevices.getUserMedia({
+          audio: captureAudioConstraints(this.captureMode, this.inputDeviceId), video: false,
+        }).then(stream => {
+          if (generation !== this.generation || this.stopping || startupAbort.signal.aborted) {
+            for (const track of stream.getTracks()) track.stop();
+            throw new DOMException("Aborted", "AbortError");
+          }
+          this.stream = stream;
+          this.audioTracks = stream.getAudioTracks?.() ?? stream.getTracks().filter(track => track.kind === "audio");
+          for (const track of this.audioTracks) track.enabled = false;
+          return stream;
+        });
+        preparedCapture = Promise.all([microphone, resumed]).then(([stream]) => stream);
+      }
+      const checking = (async () => {
+        await checkEdisonHealth(this.endpoint, { signal: startupAbort.signal, fetchImpl: this.fetchImpl });
+        if (generation !== this.generation) return null;
+        return ensureEdisonModelLoaded({ endpoint: this.endpoint, model: this.model,
+          signal: startupAbort.signal, onStatus: this.onStatus, fetchImpl: this.fetchImpl });
+      })();
+      const [modelState, prepared] = await Promise.all([checking, preparedCapture]);
+      if (generation !== this.generation || this.stopping || !modelState) return;
       if (modelState.status === "busy") {
         this.onStatus({ providerId: this.id, state: "processing", label: "Edison 模型已載入，GPU 目前忙碌；字幕片段會依序排隊" });
       }
       const requestedAudio = captureAudioConstraints(this.captureMode, this.inputDeviceId);
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const stream = prepared || await navigator.mediaDevices.getUserMedia({
         audio: requestedAudio,
         video: false,
       });
@@ -398,9 +454,10 @@ export class EdisonLocalAsrProvider {
         throw new Error("本機麥克風串流已中斷，請確認麥克風後重新開始。");
       }
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      const context = new AudioContextClass();
+      const context = this.audioContext || new AudioContextClass();
       this.audioContext = context;
       if (context.state === "suspended") await context.resume();
+      if (this.sameOrigin) for (const track of this.audioTracks) track.enabled = true;
       if (generation !== this.generation || this.stopping) {
         await this.releaseCapture();
         return;
@@ -519,12 +576,14 @@ export class EdisonLocalAsrProvider {
       this.processorNode.connect(this.zeroGainNode);
       this.zeroGainNode.connect(context.destination);
     } catch (error) {
+      const cancelled = generation !== this.generation || startupAbort.signal.aborted;
       if (generation === this.generation) {
+        startupAbort.abort();
         this.active = false;
         await this.releaseCapture();
         this.stopping = false;
       }
-      if (generation !== this.generation || startupAbort.signal.aborted) return;
+      if (cancelled) return;
       throw error;
     } finally {
       if (this.startupAbort === startupAbort) this.startupAbort = null;
@@ -637,7 +696,7 @@ export class EdisonLocalAsrProvider {
         try {
           const wav = encodeWav16kMono(segment.chunks);
           const result = await submitEdisonAudio({ endpoint: this.endpoint, model: this.model, wav,
-            language: this.languageMode, fetchImpl: fetch, signal: controller.signal });
+            language: this.languageMode, fetchImpl: this.fetchImpl, signal: controller.signal, transient: this.sameOrigin });
           if (generation !== this.generation || this.fatalError) break;
           const receivedAt = Date.now();
           const segmentDuration = Number.isFinite(segment.duration) ? Math.max(0, segment.duration) : 0;
@@ -655,7 +714,8 @@ export class EdisonLocalAsrProvider {
             if (!text) continue;
             this.lastEmittedText = (this.lastEmittedText + " " + text).slice(-240);
             this.onFinal({ providerId: this.id, text,
-              timestamp: segment.timestamp + Math.max(0, Math.round(item.start * 1000)), latencyTimestamp: receivedAt });
+              timestamp: segment.timestamp + Math.max(0, Math.round(item.start * 1000)), latencyTimestamp: receivedAt,
+              latencyMs: Math.max(0, Math.round(receivedAt - segment.timestamp - segment.duration * 1000)) });
           }
           if (this.active) this.publishCaptureStatus();
           else this.onStatus({ providerId: this.id, state: "processing", label: "正在完成本機字幕片段" });
