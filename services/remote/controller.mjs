@@ -4,6 +4,7 @@ import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ServiceManager } from "./service-manager.mjs";
 import { readConfig, inspectDependencies, launchWebWorker } from "./runtime.mjs";
+import { createGateway } from "./gateway.mjs";
 
 const index = process.argv.indexOf("--config");
 if (index < 0 || !process.argv[index + 1]) throw new Error("Missing --config.");
@@ -18,62 +19,96 @@ function equalSecret(value, expected) {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-const manager = new ServiceManager({
-  checkDependencies: start => inspectDependencies(config, start),
-  launchWorker: () => launchWebWorker(config),
-  onChange: state => log("state=" + state.state),
-});
 function json(response, status, value) {
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-  });
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+    "x-content-type-options": "nosniff" });
   response.end(JSON.stringify(value));
 }
 function localControl(request) {
-  const host = request.headers.host;
-  return ["127.0.0.1", "::1"].includes(request.socket.remoteAddress) &&
-    host === "127.0.0.1:" + config.controlPort && !request.headers.origin &&
+  return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress) &&
+    request.headers.host === "127.0.0.1:" + config.controlPort && !request.headers.origin &&
+    !Object.keys(request.headers).some(key => key.startsWith("tailscale-") || key.startsWith("x-forwarded-")) &&
     equalSecret(request.headers.authorization, "Bearer " + config.token);
 }
+let gateway;
+const manager = new ServiceManager({
+  checkDependencies: start => inspectDependencies(config, start),
+  launchWorker: () => launchWebWorker(config),
+  onChange: state => {
+    log("state=" + state.state);
+    if (["stopping", "stopped", "recovering", "error"].includes(state.state)) gateway?.closeConnections();
+  },
+});
+async function status() {
+  let dependencies = null, dependencyError = null;
+  try { dependencies = await inspectDependencies(config, false); }
+  catch (error) { dependencyError = error.message; }
+  const state = manager.snapshot();
+  return { state: state.state, enabled: state.enabled, error: state.error, dependencies, dependencyError };
+}
+async function stop() {
+  gateway?.closeConnections();
+  const state = await manager.stop();
+  return { state: state.state, enabled: false };
+}
+async function start() {
+  const state = await manager.start();
+  return { state: state.state, enabled: state.enabled };
+}
+function servePage(request, response) {
+  response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+    "x-content-type-options": "nosniff", "x-frame-options": "DENY",
+    "content-security-policy": "default-src 'none'; frame-ancestors 'none'" });
+  response.end(request.method === "HEAD" ? undefined :
+    "<!doctype html><html lang=\"zh-Hant\"><meta charset=\"utf-8\"><title>HearLens</title><h1>HearLens 私人服務</h1></html>");
+}
+gateway = createGateway({ config, isEnabled: () => manager.state === "running",
+  getStatus: status, start, stop, servePage });
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await manager.stop();
-  server.close(() => process.exit(0));
+  await stop();
+  let remaining = 2;
+  const closed = () => { if (--remaining === 0) process.exit(0); };
+  server.close(closed);
+  browserServer.close(closed);
   server.closeIdleConnections?.();
+  browserServer.closeIdleConnections?.();
 }
 const server = createServer(async (request, response) => {
-  if (!localControl(request)) return json(response, 403, { error: "Forbidden" });
+  if (!localControl(request)) return gateway.handleHttp(request, response, "remote");
   if (request.url === "/control/ping" && request.method === "GET")
     return json(response, 200, { instanceId: config.instanceId, pid: process.pid });
-  if (request.url === "/control/status" && request.method === "GET") {
-    let dependencies = null, dependencyError = null;
-    try { dependencies = await inspectDependencies(config, false); }
-    catch (error) { dependencyError = error.message; }
-    return json(response, 200, { ...manager.snapshot(), dependencies, dependencyError,
-      localUrl: "http://127.0.0.1:" + config.webPort + "/" });
-  }
+  if (request.url === "/control/status" && request.method === "GET")
+    return json(response, 200, { ...await status(), workerPid: manager.worker?.pid ?? null,
+      localUrl: "http://127.0.0.1:" + gateway.localPort + "/" });
   if (request.method !== "POST" || Number(request.headers["content-length"] || 0) !== 0)
     return json(response, 405, { error: "Method not allowed" });
   try {
-    if (request.url === "/control/start") return json(response, 200, await manager.start());
-    if (request.url === "/control/stop") return json(response, 200, await manager.stop());
+    if (request.url === "/control/start") return json(response, 200, { ...await manager.start() });
+    if (request.url === "/control/stop") return json(response, 200, await stop());
     if (request.url === "/control/shutdown") {
       json(response, 200, { state: "shutting_down" });
       void shutdown();
       return;
     }
     return json(response, 404, { error: "Not found" });
-  } catch (error) {
-    return json(response, 503, { error: error.message || "HearLens 操作失敗。" });
-  }
+  } catch (error) { return json(response, 503, { error: error.message || "HearLens 操作失敗。" }); }
 });
-server.requestTimeout = 200000;
-server.on("error", error => {
-  log("listen_error=" + (error.code || "unknown"));
-  process.exitCode = 1;
+const browserServer = createServer((request, response) => void gateway.handleHttp(request, response, "local"));
+server.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head, "remote"));
+browserServer.on("upgrade", (request, socket, head) => gateway.handleUpgrade(request, socket, head, "local"));
+for (const listener of [server, browserServer]) {
+  listener.requestTimeout = 660000;
+  listener.on("error", error => {
+    log("listen_error=" + (error.code || "unknown"));
+    server.close();
+    browserServer.close();
+    process.exitCode = 1;
+  });
+}
+server.listen(config.controlPort, "127.0.0.1", () => {
+  browserServer.listen(gateway.localPort, "127.0.0.1", () => log("controller_started"));
 });
-server.listen(config.controlPort, "127.0.0.1", () => log("controller_started"));
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => void shutdown());
