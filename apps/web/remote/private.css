@@ -1,0 +1,17 @@
+.private-panel form { display: grid; gap: 0.65rem; margin-top: 0.85rem; }
+.private-panel input, .private-panel select {
+  width: 100%; min-height: 48px; padding: 0.65rem; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--panel); color: var(--text); font: inherit;
+}
+.private-status-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem; margin: 1rem 0;
+}
+.private-status-grid dt { color: var(--muted); font-size: 0.9rem; }
+.private-status-grid dd { margin: 0.2rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.private-error { color: var(--danger); }
+.private-diagnostics pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+body.caption-focus-mode .private-controls,
+body.caption-focus-mode .private-settings,
+body.caption-focus-mode .private-diagnostics { display: none; }
+[hidden] { display: none !important; }

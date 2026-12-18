@@ -34,7 +34,7 @@ test("controller persists settings only after password confirmation", async () =
   const configPath = join(directory, "config.json"), password = "synthetic controller password 123";
   const token = randomBytes(32).toString("hex"), instanceId = randomUUID();
   const config = { version: 1, instanceId, token, controlPort: port, webPort: port + 1,
-    edisonRoot: join(directory, "edison"), password: await createPasswordRecord(password) };
+    edisonRoot: join(directory, "edison"), password: await createPasswordRecord(password), sharedCaptionUi: true };
   const origin = "http://127.0.0.1:" + (port + 2);
   let child, identified = false;
   const control = action => fetch("http://127.0.0.1:" + port + "/control/" + action, {
@@ -61,9 +61,14 @@ test("controller persists settings only after password confirmation", async () =
       await sleep(100);
     }
     assert.ok(identified, "Controller did not start.");
+    const page = await (await api("/")).text();
+    assert.match(page, /聽清楚對話/);
+    assert.match(page, /id="caption" class="caption"/);
+    assert.equal((await api("/remote/shared-app.mjs")).status, 401);
     const login = await api("/api/auth/login", null, { password });
     assert.equal(login.status, 200);
     const cookie = login.headers.get("set-cookie").split(";")[0];
+    assert.equal((await api("/remote/shared-app.mjs", cookie)).status, 200);
     assert.deepEqual(await (await api("/api/control/settings", cookie)).json(), { languageMode: "zh", captionMode: "live" });
     assert.equal((await api("/api/control/settings", cookie, { languageMode: "en", password: "wrong" })).status, 401);
     assert.equal((await api("/api/control/settings", cookie, { languageMode: "en", captionMode: "quality", password })).status, 200);

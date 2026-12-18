@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { createCaptionView } from "./caption-view.mjs";
 
 const css = readFileSync("apps/web/styles.css", "utf8");
 const html = readFileSync("apps/web/index.html", "utf8");
 const main = readFileSync("apps/web/main.js", "utf8");
+const view = readFileSync("apps/web/caption-view.mjs", "utf8");
 const build = JSON.parse(readFileSync("apps/web/build.json", "utf8"));
 
 test("long-caption area wraps and scrolls internally without losing keyboard access", () => {
@@ -48,9 +50,10 @@ test("short landscape viewport prioritizes caption over decorative header", () =
 
 test("caption update follows near-bottom while keeping manual reread position", () => {
   assert.match(main, /function updateCaptionDisplay\(text\)/);
-  assert.match(main, /if \(els\.caption\.textContent === text\) return/);
-  assert.match(main, /shouldFollowCaptionScroll\(/);
-  assert.match(main, /if \(follow\) els\.caption\.scrollTop = els\.caption\.scrollHeight/);
+  assert.match(main, /captionView\.update\(text\)/);
+  assert.match(view, /if \(caption\.textContent === text\) return/);
+  assert.match(view, /shouldFollowCaptionScroll\(/);
+  assert.match(view, /if \(follow\) caption\.scrollTop = caption\.scrollHeight/);
   assert.match(main, /updateCaptionDisplay\(nextText\)/);
   assert.match(main, /updateCaptionDisplay\(retained \|\| \(captionManuallyCleared/);
 });
@@ -59,6 +62,7 @@ test("responsive asset version has browser cache bust and no hearing playback", 
   const version = build.buildId;
   assert.match(version, /^\d{8}-[a-z0-9-]+$/);
   assert(main.includes('./caption-scroll.mjs?v=' + version));
+  assert(main.includes('./caption-view.mjs?v=' + version));
   assert(html.includes('./styles.css?v=' + version));
   assert(html.includes('./main.js?v=' + version));
   assert.match(html, /id="screen-awake-status"[^>]*aria-live="polite"/);
@@ -71,8 +75,27 @@ test("a reader scrolled up in long captions can explicitly return to the latest 
   assert.match(html, /id="caption-jump-latest"[^>]*hidden>回到最新字幕<\/button>/);
   assert.match(css, /\.caption-jump-latest \{[^}]*min-height: 44px/);
   assert.match(main, /function syncCaptionJumpLatest\(\)/);
-  assert.match(main, /shouldFollowCaptionScroll\(scrollTop, scrollHeight, clientHeight\)/);
+  assert.match(view, /shouldFollowCaptionScroll\(scrollTop, scrollHeight, clientHeight\)/);
   assert.match(main, /els\.caption\.addEventListener\("scroll", syncCaptionJumpLatest/);
   assert.match(main, /els\.captionJumpLatest\?\.addEventListener\("click", jumpToLatestCaption\)/);
-  assert.match(main, /if \(follow\) els\.caption\.scrollTop = els\.caption\.scrollHeight;\s*syncCaptionJumpLatest\(\)/);
+  assert.match(view, /if \(follow\) caption\.scrollTop = caption\.scrollHeight;\s*syncJump\(\)/);
+});
+
+test("shared caption view retains a reader position and exposes status and jump controls", () => {
+  const caption = { textContent: "", scrollTop: 0, scrollHeight: 500, clientHeight: 200,
+    focus() { this.focused = true; } };
+  const status = { textContent: "", dataset: {} }, jump = { hidden: true };
+  const view = createCaptionView({ caption, status, jump });
+  view.setStatus("正在聆聽", "listening");
+  assert.equal(status.dataset.state, "listening");
+  view.update("第一句");
+  assert.equal(caption.scrollTop, 0);
+  assert.equal(jump.hidden, false);
+  view.jumpLatest();
+  assert.equal(caption.scrollTop, 500);
+  assert.equal(caption.focused, true);
+  assert.equal(jump.hidden, true);
+  caption.scrollTop = 300;
+  view.update("第二句");
+  assert.equal(caption.scrollTop, 500);
 });

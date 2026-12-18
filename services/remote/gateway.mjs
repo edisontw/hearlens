@@ -1,3 +1,4 @@
+import { isProtectedRemoteAsset } from "./static-assets.mjs";
 import { request as httpRequest } from "node:http";
 import { remoteSettings } from "./access-origin.mjs";
 import { createPasswordSessions } from "./password-sessions.mjs";
@@ -154,6 +155,9 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
     try { await refreshAccess(); } catch { return json(response, 503, { error: "控制設定無法讀取。" }); }
     if (!authorize(request, mode, { navigation })) return json(response, 403, { error: "Forbidden" });
     const assetPath = path.split("?")[0];
+    if (isProtectedRemoteAsset(assetPath) && !sessions.lookup(request, mode, expectedOrigin(mode))) {
+      return json(response, 401, { error: "請先輸入密碼登入。" });
+    }
     if (navigation || (["GET", "HEAD"].includes(request.method) &&
         (assetPath.startsWith("/remote/") || assetPath.startsWith("/stt/providers/")))) {
       const served = await servePage(request, response, mode, assetPath, expectedOrigin(mode));

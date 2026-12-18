@@ -35,6 +35,17 @@ test("configuration tool stores only a password hash and updates the origin atom
     config = JSON.parse(await readFile(path, "utf8"));
     assert.equal(config.accessOrigin, "https://hearlens.example.test");
     assert.deepEqual(config.password, savedPassword);
+    run("caption-ui", "shared");
+    config = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(config.sharedCaptionUi, true);
+    assert.equal(config.accessOrigin, "https://hearlens.example.test");
+    assert.deepEqual(config.password, savedPassword);
+    run("caption-ui", "legacy");
+    config = JSON.parse(await readFile(path, "utf8"));
+    assert.equal(config.sharedCaptionUi, undefined);
+    assert.deepEqual(config.password, savedPassword);
+    const invalid = spawnSync(process.execPath, [tool, "caption-ui", path, "invalid"], { windowsHide: true });
+    assert.notEqual(invalid.status, 0);
     run("clear-origin");
     config = JSON.parse(await readFile(path, "utf8"));
     assert.equal(config.accessOrigin, undefined);

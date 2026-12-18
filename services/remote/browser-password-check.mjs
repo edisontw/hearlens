@@ -114,7 +114,7 @@ try {
   await evaluate("document.getElementById('caption-mode').value='live';document.getElementById('settings-password').value=" +
     JSON.stringify(password) + ";document.getElementById('settings-form').requestSubmit()");
   await until(() => saving, 15000, "settings in flight");
-  if (await evaluate("!document.getElementById('listen').disabled")) throw new Error("Caption start allowed during settings save.");
+  if (await evaluate("!document.getElementById('start').disabled")) throw new Error("Caption start allowed during settings save.");
   await until(() => !saving && captionMode === "live", 15000, "settings completion");
   await click("shutdown");
   await until(async () => state === "stopped" && (await text("service")) === "已關閉", 15000, "stop");
