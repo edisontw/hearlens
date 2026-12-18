@@ -21,10 +21,14 @@ function send(port, path, headers, method = "GET", body = "") {
 
 test("password protects control, ASR and WebSocket while the gateway limits upstream access", async () => {
   const calls = [], sockets = new Set();
+  let loadFailure = null;
   const upstream = createServer((req, res) => {
     calls.push({ path: req.url, origin: req.headers.origin, cookie: req.headers.cookie, authorization: req.headers.authorization });
     req.resume();
     res.setHeader("content-type", "application/json");
+    if (req.url.endsWith("/load") && loadFailure) {
+      res.writeHead(loadFailure.status); return res.end(JSON.stringify({ detail: loadFailure.detail }));
+    }
     if (req.url === "/api/v1/asr/status") res.end(JSON.stringify({
       qwen3_vllm: { loaded: true, model_id: "qwen3-asr-0.6b-vllm", state: "model_idle", private: "hidden" },
       models: [{ id: "qwen3-asr-0.6b-vllm", available: true }, { id: "other", available: true }],
@@ -95,6 +99,17 @@ test("password protects control, ASR and WebSocket while the gateway limits upst
     assert.equal(saved.status, 200);
     assert.deepEqual(JSON.parse(saved.body), { languageMode: "en" });
     assert.equal(JSON.parse((await send(port, "/api/control/settings", headers)).body).languageMode, "en");
+    const loadPath = "/api/v1/asr/models/qwen3-asr-0.6b-vllm/load";
+    loadFailure = { status: 409, detail: "available physical RAM 不足（RAM 100/1000 MiB）；拒絕模型工作。" };
+    const blocked = await send(port, loadPath, headers, "POST", "{}");
+    assert.equal(blocked.status, 409);
+    assert.match(JSON.parse(blocked.body).error, /RAM/);
+    loadFailure = { status: 403, detail: "private upstream detail" };
+    const denied = await send(port, loadPath, headers, "POST", "{}");
+    assert.equal(denied.status, 502);
+    assert.match(JSON.parse(denied.body).error, /來源/);
+    assert.ok(!denied.body.includes("private upstream detail"));
+    loadFailure = null;
     const health = await send(port, "/health", headers);
     assert.deepEqual(JSON.parse(health.body), { status: "ok" });
     const status = JSON.parse((await send(port, "/api/v1/asr/status", headers)).body);

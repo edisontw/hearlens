@@ -205,6 +205,11 @@ function startCaptions() {
   // Call directly within the button gesture for Safari microphone and AudioContext activation.
   void current.start().catch(error => {
     if (provider !== current) return;
+    if (error.status === 401) {
+      setAuthenticated(false);
+      loginMessage.textContent = "工作階段已失效，請重新登入。";
+      return;
+    }
     errorMessage = error.name === "NotAllowedError" ? "請允許 Safari 使用麥克風。" : error.message;
     activity = "字幕未啟動。";
     discardCapture();

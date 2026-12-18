@@ -183,3 +183,10 @@ test("Safari capture is requested in the gesture and a cancelled permission stop
     else delete globalThis.navigator;
   }
 });
+
+test("Qwen reports a gateway resource error and preserves the HTTP status", async () => {
+  await assert.rejects(ensureQwenVllmLoaded({
+    endpoint: "http://127.0.0.1:18445",
+    fetchImpl: async () => ({ ok: false, status: 409, json: async () => ({ error: "Edison 的 Windows RAM 不足。" }) }),
+  }), error => error.status === 409 && /RAM 不足/.test(error.message));
+});

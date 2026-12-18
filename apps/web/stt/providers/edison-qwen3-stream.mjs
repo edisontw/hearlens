@@ -26,7 +26,13 @@ async function fetchJson(url, options = {}, timeoutMs = 15_000, fetchImpl = fetc
     const response = await fetchImpl(url, { ...options, credentials: "omit", cache: "no-store",
       signal: controller.signal });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.detail || "Edison 本機 ASR 暫時無法使用。");
+    if (!response.ok) {
+      const message = typeof payload.detail === "string" ? payload.detail :
+        typeof payload.error === "string" ? payload.error : "Edison 本機 ASR 暫時無法使用（HTTP " + response.status + "）。";
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
     return payload;
   } catch (error) {
     if (error?.name === "AbortError") throw new Error("Edison 本機服務回應逾時；音訊未轉送雲端。");
