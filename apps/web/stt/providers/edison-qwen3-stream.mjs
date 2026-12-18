@@ -38,8 +38,19 @@ async function fetchJson(url, options = {}, timeoutMs = 15_000, fetchImpl = fetc
   }
 }
 
-export function validateEdisonQwenStreamEndpoint(endpoint, pageUrl) {
-  return validateEdisonLocalEndpoint(endpoint, pageUrl);
+export function validateEdisonQwenStreamEndpoint(endpoint, pageUrl, sameOrigin = false) {
+  if (!sameOrigin) return validateEdisonLocalEndpoint(endpoint, pageUrl);
+  const page = new URL(pageUrl);
+  const target = new URL(endpoint);
+  const privateHttps = page.protocol === "https:" &&
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/.test(page.hostname) &&
+    (!page.port || page.port === "8443");
+  const localPreview = page.protocol === "http:" && page.hostname === "127.0.0.1" && page.port === "18445";
+  if ((!privateHttps && !localPreview) || target.origin !== page.origin || target.username ||
+      target.password || target.pathname !== "/" || target.search || target.hash) {
+    throw new Error("Qwen 遠端串流必須使用 HearLens 私人服務的同一來源。");
+  }
+  return target.origin;
 }
 
 export async function ensureQwenVllmLoaded({ endpoint, fetchImpl = fetch, signal,
@@ -77,7 +88,7 @@ export async function ensureQwenVllmLoaded({ endpoint, fetchImpl = fetch, signal
 }
 
 export class EdisonQwen3StreamProvider {
-  constructor({ endpoint = "http://127.0.0.1:8765", languageMode = "zh", context = "",
+  constructor({ endpoint = "http://127.0.0.1:8765", sameOrigin = false, languageMode = "zh", context = "",
     inputDeviceId = "", inputGain = 1, inputMode = "adaptive", captureMode = "raw",
     normalizationConfig = {}, onPartial = () => {}, onFinal = () => {}, onStatus = () => {},
     onError = () => {}, onDebug = () => {}, WebSocketImpl = globalThis.WebSocket,
@@ -85,6 +96,7 @@ export class EdisonQwen3StreamProvider {
     this.id = "edison-qwen3-stream";
     this.label = "Edison Qwen3-ASR 官方 vLLM 串流";
     this.endpoint = endpoint;
+    this.sameOrigin = sameOrigin === true;
     this.languageMode = languageMode;
     this.context = context;
     this.inputDeviceId = String(inputDeviceId || "");
@@ -127,7 +139,7 @@ export class EdisonQwen3StreamProvider {
 
   async start() {
     if (this.active || this.socket) return;
-    this.endpoint = validateEdisonQwenStreamEndpoint(this.endpoint, window.location.href);
+    this.endpoint = validateEdisonQwenStreamEndpoint(this.endpoint, window.location.href, this.sameOrigin);
     if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) {
       throw new Error("此瀏覽器無法建立本機麥克風音訊串流。");
     }
@@ -143,8 +155,30 @@ export class EdisonQwen3StreamProvider {
     this.startAbort = new AbortController();
     this.onStatus({ providerId: this.id, state: "connecting", label: this.label });
     try {
-      await ensureQwenVllmLoaded({ endpoint: this.endpoint, signal: this.startAbort.signal,
+      let preparedCapture = null;
+      if (this.sameOrigin) {
+        // Safari requires an AudioContext to be created and resumed during the button gesture.
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const context = new AudioContextClass({ latencyHint: "interactive" });
+        this.audioContext = context;
+        const resumed = context.state === "suspended" ? context.resume() : Promise.resolve();
+        const requested = captureAudioConstraints(this.captureMode, this.inputDeviceId);
+        const microphone = navigator.mediaDevices.getUserMedia({ audio: requested, video: false }).then(stream => {
+          if (generation !== this.generation || this.stopping) {
+            for (const track of stream.getTracks()) track.stop();
+            throw new DOMException("Aborted", "AbortError");
+          }
+          this.stream = stream;
+          this.audioTracks = stream.getAudioTracks?.() ?? stream.getTracks().filter(track => track.kind === "audio");
+          for (const track of this.audioTracks) track.enabled = false;
+          return stream;
+        });
+        preparedCapture = Promise.all([microphone, resumed]);
+      }
+      const loaded = ensureQwenVllmLoaded({ endpoint: this.endpoint, signal: this.startAbort.signal,
         fetchImpl: this.fetchImpl, onStatus: this.onStatus });
+      if (preparedCapture) await Promise.all([preparedCapture, loaded]);
+      else await loaded;
       if (generation !== this.generation || this.stopping) return;
       const url = new URL(this.endpoint);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -183,7 +217,8 @@ export class EdisonQwen3StreamProvider {
       this.startedReject = null;
       if (generation !== this.generation || this.stopping) return;
       const requested = captureAudioConstraints(this.captureMode, this.inputDeviceId);
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: requested, video: false });
+      const stream = this.sameOrigin ? this.stream :
+        await navigator.mediaDevices.getUserMedia({ audio: requested, video: false });
       if (generation !== this.generation || this.stopping) {
         for (const track of stream.getTracks()) track.stop();
         return;
@@ -191,9 +226,10 @@ export class EdisonQwen3StreamProvider {
       this.stream = stream;
       this.audioTracks = stream.getAudioTracks?.() ?? stream.getTracks().filter(track => track.kind === "audio");
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      const context = new AudioContextClass({ latencyHint: "interactive" });
+      const context = this.audioContext || new AudioContextClass({ latencyHint: "interactive" });
       this.audioContext = context;
       if (context.state === "suspended") await context.resume();
+      if (this.sameOrigin) for (const track of this.audioTracks) track.enabled = true;
       this.sourceNode = context.createMediaStreamSource(stream);
       if (context.audioWorklet && typeof window.AudioWorkletNode === "function") {
         try {
@@ -242,6 +278,8 @@ export class EdisonQwen3StreamProvider {
       this.onStatus({ providerId: this.id, state: "listening", label: "Edison Qwen3-ASR 串流辨識中；音訊只送至本機服務" });
       this.debug("stream-started", `sample_rate=${SAMPLE_RATE}; frame_ms=500`);
     } catch (error) {
+      if (generation === this.generation) this.generation += 1;
+      this.startAbort?.abort();
       await this.releaseCapture();
       this.closeSocket(true);
       this.active = false;
@@ -314,6 +352,8 @@ export class EdisonQwen3StreamProvider {
 
   async stop() {
     if (!this.socket && !this.active) {
+      this.generation += 1;
+      this.stopping = true;
       this.startAbort?.abort();
       await this.releaseCapture();
       return;

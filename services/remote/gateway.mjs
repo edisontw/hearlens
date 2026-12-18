@@ -46,7 +46,7 @@ export function authorizeBrowser(request, { mode, remote, localPort, controlPort
     return origin === expected && (!site || site === "same-origin");
   }
   if (site && site !== "same-origin" && !(navigation && site === "none")) return false;
-  if (navigation && (site === "none" || site === "same-origin")) return true;
+  if (navigation && (!site || site === "none" || site === "same-origin")) return true;
   return origin === expected || site === "same-origin" || refererOrigin(headers.referer) === expected;
 }
 
@@ -107,7 +107,12 @@ export function createGateway({ config, isEnabled, getStatus, start, stop, serve
     const navigation = path === "/" && (request.method === "GET" || request.method === "HEAD");
     if (!authorize(request, mode, { navigation })) return json(response, 403, { error: "Forbidden" });
     onActivity();
-    if (navigation) return servePage(request, response, mode);
+    const assetPath = path.split("?")[0];
+    if (navigation || (["GET", "HEAD"].includes(request.method) &&
+        (assetPath.startsWith("/remote/") || assetPath.startsWith("/stt/providers/")))) {
+      const served = await servePage(request, response, mode, assetPath);
+      if (served !== false) return;
+    }
     if (path === "/api/control/status" && request.method === "GET") {
       try { return json(response, 200, { ...await getStatus(), activeStreams: streams.size }); }
       catch { return json(response, 503, { error: "無法取得服務狀態。" }); }

@@ -128,3 +128,57 @@ test("Qwen audio worklet transfers every sample and bounds pending blocks", asyn
   }
   assert.equal(messages.at(-1).type, "overflow");
 });
+
+
+test("explicit same-origin mode accepts only the private HTTPS or local preview origin", () => {
+  const privateOrigin = "https://host.example.ts.net";
+  assert.equal(validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/", true), privateOrigin);
+  assert.equal(validateEdisonQwenStreamEndpoint("http://127.0.0.1:18445", "http://127.0.0.1:18445/", true),
+    "http://127.0.0.1:18445");
+  for (const [endpoint, page] of [
+    ["https://other.example.ts.net", privateOrigin + "/"],
+    [privateOrigin + "/api", privateOrigin + "/"],
+    [privateOrigin + "?x=1", privateOrigin + "/"],
+    ["https://evil.example", "https://evil.example/"],
+    ["http://127.0.0.1:8765", "http://127.0.0.1:8765/"],
+    ["https://user@host.example.ts.net", privateOrigin + "/"],
+  ]) assert.throws(() => validateEdisonQwenStreamEndpoint(endpoint, page, true));
+  assert.throws(() => validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/"));
+});
+
+test("Safari capture is requested in the gesture and a cancelled permission stops late tracks", async () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  let resolveMicrophone, requested = false, stopped = false, closed = false;
+  class AudioContextMock {
+    constructor() { this.state = "suspended"; }
+    resume() { this.state = "running"; return Promise.resolve(); }
+    close() { closed = true; this.state = "closed"; return Promise.resolve(); }
+  }
+  const microphone = new Promise(resolve => { resolveMicrophone = resolve; });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location: { href: "https://host.example.ts.net/" }, AudioContext: AudioContextMock,
+  } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+    mediaDevices: { getUserMedia() { requested = true; return microphone; } },
+  } });
+  try {
+    const provider = new EdisonQwen3StreamProvider({ endpoint: "https://host.example.ts.net", sameOrigin: true,
+      WebSocketImpl: function () {},
+      fetchImpl: async url => ({ ok: true, json: async () => url.endsWith("/health") ? { status: "ok" } :
+        { qwen3_vllm: { loaded: true, model_id: "qwen3-asr-0.6b-vllm" } } }) });
+    const starting = provider.start();
+    assert.equal(requested, true);
+    await provider.dispose();
+    const track = { kind: "audio", stop() { stopped = true; } };
+    resolveMicrophone({ getTracks: () => [track], getAudioTracks: () => [track] });
+    await assert.rejects(starting, /Aborted/);
+    assert.equal(stopped, true);
+    assert.equal(closed, true);
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else delete globalThis.window;
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+  }
+});
