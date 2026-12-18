@@ -7,9 +7,10 @@ const captionModules = ["caption-view.mjs", "caption-scroll.mjs", "caption-focus
     "caption-screen-wake-lock.mjs", "caption-lifecycle.mjs", "caption-stop.mjs",
     "transcript-window.mjs", "transcript-review.mjs", "caption-recall-view.mjs"];
 const assets = new Map([
-  ["/", "apps/web/remote/shared.html"],
-  ["/remote/app.mjs", "apps/web/remote/shared-login.mjs"],
-  ...["shared-app.mjs", "diagnostics.mjs", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
+  ["/", "services/remote/private-ui/shared.html"],
+  ["/remote/app.mjs", "services/remote/private-ui/shared-login.mjs"],
+  ["/remote/shared-app.mjs", "services/remote/private-ui/shared-app.mjs"],
+  ...["diagnostics.mjs", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
     .map(name => ["/remote/" + name, "apps/web/remote/" + name]),
   ["/remote/style.css", "apps/web/styles.css"],
   ...captionModules.map(name => ["/remote/" + name, "apps/web/" + name]),
@@ -85,7 +86,7 @@ async function serveAsset(request, response, path, origin, legacy) {
       '<meta name="hearlens-origin" content="">', '<meta name="hearlens-origin" content="' + origin + '">')) : raw) :
       path === "/" ? await renderPrivatePage(raw, origin) :
       path === "/remote/style.css" ? Buffer.concat([raw, Buffer.from("\n"),
-        await readFile(resolve(root, "apps/web/remote/private.css"))]) : raw;
+        await readFile(resolve(root, "services/remote/private-ui/private.css"))]) : raw;
     const websocketOrigin = origin.replace(/^http/, "ws");
     response.writeHead(200, {
       "content-type": types.get(extname(file)), "content-length": body.length,

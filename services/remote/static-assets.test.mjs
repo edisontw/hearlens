@@ -1,4 +1,5 @@
 import test from "node:test";
+import { access } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createGateway } from "./gateway.mjs";
@@ -87,4 +88,10 @@ test("the shared caption page remains opt-in for the running controller", async 
   assert.equal(await serveLegacyRemoteAsset({ method: "GET" }, res, "/", "https://hearlens.example.test"), true);
   assert.match(res.body.toString(), /\/remote\/app\.mjs/);
   assert.doesNotMatch(res.body.toString(), /shared-caption-panel|id="caption"/);
+});
+
+test("private gateway files stay outside the public Pages directory", async () => {
+  for (const name of ["shared.html", "shared-app.mjs", "shared-login.mjs", "private.css"]) {
+    await assert.rejects(access(new URL("../../apps/web/remote/" + name, import.meta.url)), { code: "ENOENT" });
+  }
 });
