@@ -14,9 +14,11 @@ const loginButton = element("login"), loginMessage = element("login-message"), p
 const settingsForm = element("settings-form"), languageInput = element("language");
 const settingsPassword = element("settings-password"), settingsMessage = element("settings-message");
 let languageMode = "zh", captionMode = "live", activeMode = null;
+let activeBackground = false;
+const backgroundInput = element("background-listening");
 const modeInput = element("caption-mode");
 const diagnostics = new CaptionDiagnostics();
-const eventNames = { start: "開始", caption: "字幕延遲", interruption: "中斷", stop: "停止" };
+const eventNames = { start: "開始", caption: "字幕延遲", interruption: "中斷", stop: "停止", visibility: "頁面狀態" };
 function record(type, details = {}) {
   diagnostics.record(type, details);
   const summary = diagnostics.summary();
@@ -60,6 +62,7 @@ function setAuthenticated(value) {
     status = null;
     connected = false;
     settingsPassword.value = "";
+    backgroundInput.checked = false;
     languageMode = "zh";
     captionMode = "live";
     activeMode = null;
@@ -122,6 +125,7 @@ function render() {
   ui.retry.hidden = connected;
   ui.enable.disabled = !connected || busy || running || ["starting", "stopping", "recovering"].includes(status?.state);
   ui.listen.disabled = !running || busy || settingsSaving || captionState !== "idle";
+  backgroundInput.disabled = captionState !== "idle";
   ui["stop-listen"].disabled = captionState === "idle" || captionState === "stopping";
   ui.shutdown.disabled = !connected || busy || status?.state === "stopped";
   ui.activity.textContent = activity || (running ? "服務已啟用，可開始字幕。" :
@@ -144,6 +148,7 @@ function discardCapture() {
   provider = null;
   captionState = "idle";
   activeMode = null;
+  activeBackground = false;
   partial = "";
   if (current) void current.dispose().catch(() => {});
 }
@@ -203,6 +208,7 @@ function startCaptions() {
   captionState = "starting";
   activity = "正在啟動字幕，首次載入模型可能需要數分鐘。";
   activeMode = captionMode;
+  activeBackground = backgroundInput.checked === true;
   resetDiagnostics();
   record("start", { code: activeMode });
   const Provider = activeMode === "quality" ? EdisonLocalAsrProvider : EdisonQwen3StreamProvider;
@@ -276,6 +282,7 @@ async function stopCaptions() {
       provider = null;
       captionState = "idle";
       activeMode = null;
+      activeBackground = false;
       partial = "";
       record("stop", { code: "user-stop" });
       activity = "字幕已停止。";
@@ -342,15 +349,35 @@ window.addEventListener("offline", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    if (provider) {
+    // Match the main page's opt-in background policy. Page navigation still stops capture.
+    if (provider && !activeBackground) {
       record("interruption", { code: "page-hidden" });
       discardCapture();
       activity = "頁面已離開，字幕已停止。返回後可重新開始。";
       render();
+    } else if (provider) {
+      record("visibility", { code: "background" });
+      activity = "已切換分頁，嘗試繼續字幕。";
+      render();
     }
-  } else { void checkSession(); }
+  } else {
+    if (provider && activeBackground) {
+      record("visibility", { code: "foreground" });
+      activity = "已返回頁面，字幕維持執行。";
+      render();
+    }
+    void checkSession();
+  }
 });
-window.addEventListener("pagehide", () => { discardCapture(); forgetCaptions(); render(); });
+window.addEventListener("pagehide", () => {
+  if (provider) {
+    record("interruption", { code: "pagehide" });
+    activity = "頁面已離開，字幕已停止。返回後可重新開始。";
+  }
+  discardCapture();
+  forgetCaptions();
+  render();
+});
 window.addEventListener("pageshow", () => { if (!document.hidden) void checkSession(); });
 setInterval(() => { if (!document.hidden) { if (authenticated) void refresh(); else void checkSession(); } }, 15000);
 render();
