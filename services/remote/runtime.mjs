@@ -14,9 +14,9 @@ export async function readConfig(path) {
   const config = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
   if (config.version !== 1 || !/^[a-f0-9]{64}$/.test(config.token) ||
       !/^[a-f0-9-]{36}$/.test(config.instanceId) || !isAbsolute(config.edisonRoot) ||
-      !Number.isInteger(config.controlPort) || config.controlPort < 1024 || config.controlPort > 65535 ||
+      !Number.isInteger(config.controlPort) || config.controlPort < 1024 || config.controlPort > 65533 ||
       !Number.isInteger(config.webPort) || config.webPort < 1024 || config.webPort > 65535 ||
-      config.controlPort === config.webPort || config.controlPort === 8765 || config.webPort === 8765) {
+      config.controlPort === config.webPort || config.controlPort + 2 === config.webPort || config.controlPort === 8765 || config.webPort === 8765) {
     throw new Error("HearLens 控制設定無效。");
   }
   return config;
@@ -69,7 +69,7 @@ export async function inspectDependencies(config, startEdison = false) {
     edison: "ok", build: health.build?.source_commit_sha ?? null,
     model: modelId, modelAvailable: true, modelLoaded: status.qwen3_vllm?.loaded === true &&
       status.qwen3_vllm?.model_id === modelId,
-    gpu: { available: true, name: String(gpu.name).slice(0, 120) },
+    gpu: { available: true, name: String(gpu.name).slice(0, 120), totalMiB: Number.isFinite(gpu.total_mb) ? gpu.total_mb : null, usedMiB: Number.isFinite(gpu.used_mb) ? gpu.used_mb : null, freeMiB: Number.isFinite(gpu.free_mb) ? gpu.free_mb : null, utilizationPct: Number.isFinite(gpu.utilization_pct) ? gpu.utilization_pct : null },
     queueActive: health.queue?.active ?? null,
   };
 }

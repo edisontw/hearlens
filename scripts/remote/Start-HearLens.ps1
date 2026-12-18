@@ -8,7 +8,7 @@ try {
     Write-Output ('HearLens：' + $result.state)
     if ($Open) {
         $config = Get-HearLensConfig
-        Start-Process ('http://127.0.0.1:' + $config.webPort + '/?stt=edison-qwen3-stream')
+        Start-Process ('http://127.0.0.1:' + ($config.controlPort + 2) + '/')
     }
     if ($Dialog) { Show-HearLensMessage 'HearLens 已啟用。' }
 } catch {
