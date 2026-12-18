@@ -80,6 +80,18 @@ function safeResult(path, data) {
   }
   return { state: data.state || "accepted" };
 }
+function upstreamFailure(path, status, detail) {
+  if (status === 401 || status === 403) return { status: 502, error: "Edison 拒絕閘道來源，請檢查本機服務設定。" };
+  if (path !== loadPath) return { status, error: "Edison ASR 連線失敗（HTTP " + status + "）。" };
+  if (status === 409) {
+    const reason = typeof detail === "string" ? detail : "";
+    if (/RAM|commit|記憶體/i.test(reason)) return { status, error: "Edison 的 Windows RAM 或 Commit 資源未達載入門檻，請釋放記憶體後重試。" };
+    if (/其他.*GPU|GPU.*佇列|GPU lease|等待.*GPU/i.test(reason)) return { status, error: "Edison GPU 正由其他工作使用，請稍後重試。" };
+    if (/GPU|VRAM|顯存/i.test(reason)) return { status, error: "Edison 的 GPU 資源未達載入門檻，請確認 GPU 狀態後重試。" };
+    return { status, error: "Edison 資源保護暫時拒絕載入 Qwen（HTTP 409），請稍後重試。" };
+  }
+  return { status, error: "Edison 無法載入 Qwen（HTTP " + status + "），請檢查 Edison 模型狀態後重試。" };
+}
 function rejectUpgrade(socket, status = 403) {
   if (!socket.destroyed) socket.end("HTTP/1.1 " + status + " Rejected\r\nConnection: close\r\n\r\n");
 }
@@ -218,7 +230,11 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       const result = await fetch(upstreamUrl + targetPath, { method: request.method, headers,
         ...(request.method === "POST" ? { body: "{}" } : {}),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]), redirect: "error" });
-      if (!result.ok) return json(response, result.status, { error: "Edison ASR 操作未完成。" });
+      if (!result.ok) {
+        const data = await result.json().catch(() => ({}));
+        const failure = upstreamFailure(path, result.status, data?.detail);
+        return json(response, failure.status, { error: failure.error });
+      }
       const length = Number(result.headers.get("content-length") || 0);
       if (length > 2 * 1024 * 1024) throw new Error("response");
       const data = await result.json();
