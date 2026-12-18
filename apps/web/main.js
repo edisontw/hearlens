@@ -1,9 +1,11 @@
 import { createCaptionNoTextMonitor } from "./caption-stt-health.mjs?v=20261217-qwen-usb1";
 import { stopCaptionProviderSafely, disposeCaptionResourcesSafely } from "./caption-stop.mjs?v=20261217-qwen-usb1";
-import { SESSION_REVIEW_PAGE_SIZE, sessionReviewWindow } from "./transcript-review.mjs?v=20261217-qwen-usb1";
+import { SESSION_REVIEW_PAGE_SIZE } from "./transcript-review.mjs?v=20261217-qwen-usb1";
+import { renderCaptionRecall } from "./caption-recall-view.mjs?v=20261217-qwen-usb1";
 import { captionSttPrivacyNotice } from "./stt-privacy.mjs?v=20261217-qwen-usb1";
 import { createCaptionFocusMode } from "./caption-focus.mjs?v=20261217-qwen-usb1";
-import { shouldFollowCaptionScroll, preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261217-qwen-usb1";
+import { preserveCaptionScrollOnLayoutChange } from "./caption-scroll.mjs?v=20261217-qwen-usb1";
+import { createCaptionView } from "./caption-view.mjs?v=20261217-qwen-usb1";
 import { createCaptionScreenWakeLock } from "./caption-screen-wake-lock.mjs?v=20261217-qwen-usb1";
 import {
   assertCaptionSessionCurrent,
@@ -20,7 +22,6 @@ import {
   recentTranscriptItems,
   recentTranscriptText,
   completeSessionTranscriptText,
-  relativeTranscriptTime,
 } from "./transcript-window.mjs?v=20261217-qwen-usb1";
 import {
   CAPTION_SIZE_LEVELS,
@@ -186,6 +187,10 @@ const els = {
   copyTestReport: document.querySelector("#copy-test-report"),
   copyTestReportStatus: document.querySelector("#copy-test-report-status"),
 };
+
+const captionView = createCaptionView({
+  caption: els.caption, status: els.status, jump: els.captionJumpLatest,
+});
 
 // Populate the already-visible pre-capture notice from the selected provider.
 if (els.sttPrivacyNotice) {
@@ -831,10 +836,7 @@ async function ensureLatestBuild() {
 
 void ensureLatestBuild();
 
-function setStatus(text, state = "idle") {
-  els.status.textContent = text;
-  els.status.dataset.state = state;
-}
+function setStatus(text, state = "idle") { captionView.setStatus(text, state); }
 
 function appendSttLog(message) {
   const time = new Date().toLocaleTimeString("zh-TW", { hour12: false });
@@ -927,30 +929,9 @@ function recentRecognizedText(now = Date.now()) {
   return lastRecognizedText;
 }
 
-function syncCaptionJumpLatest() {
-  if (!els.captionJumpLatest) return;
-  const { scrollTop, scrollHeight, clientHeight } = els.caption;
-  const canScroll = scrollHeight > clientHeight + 2;
-  els.captionJumpLatest.hidden = !canScroll ||
-    shouldFollowCaptionScroll(scrollTop, scrollHeight, clientHeight);
-}
-
-function jumpToLatestCaption() {
-  els.caption.scrollTop = els.caption.scrollHeight;
-  syncCaptionJumpLatest();
-  // The clicked button becomes hidden; keep keyboard/screen-reader users
-  // in the caption log instead of leaving focus on a hidden control.
-  els.caption.focus({ preventScroll: true });
-}
-
-function updateCaptionDisplay(text) {
-  if (els.caption.textContent === text) return;
-  const follow = shouldFollowCaptionScroll(
-    els.caption.scrollTop, els.caption.scrollHeight, els.caption.clientHeight);
-  els.caption.textContent = text;
-  if (follow) els.caption.scrollTop = els.caption.scrollHeight;
-  syncCaptionJumpLatest();
-}
+function syncCaptionJumpLatest() { captionView.syncJump(); }
+function jumpToLatestCaption() { captionView.jumpLatest(); }
+function updateCaptionDisplay(text) { captionView.update(text); }
 
 function renderCaption() {
   const now = Date.now();
@@ -997,105 +978,10 @@ function addFinalTranscript(text, rawText = text) {
 }
 
 function renderRecall() {
-  if (!els.recallList || !els.recallMeta) return;
-
-  const full = recallView === "session";
-  els.recallRecent?.setAttribute("aria-pressed", String(!full));
-  els.recallComplete?.setAttribute("aria-pressed", String(full));
-  els.recallList.classList.toggle("full-session-review", full);
-  if (els.recallLoadEarlier) els.recallLoadEarlier.hidden = true;
-
-  if (full) {
-    // Current-session review is final-only, so it must never show stale or
-    // provisional recognition results that were not confirmed by STT.
-    els.recallList.setAttribute("aria-live", "off");
-    els.recallList.setAttribute("aria-label", "本次已確認字幕，可在框內捲動");
-    els.recallList.tabIndex = 0;
-    const page = sessionReviewWindow(sessionFinals, reviewVisibleCount);
-    els.recallMeta.textContent = page.total
-      ? "本次對話 · 顯示 " + page.items.length + " / " + page.total + " 段已確認字幕"
-      : "本次對話 · 尚無已確認字幕";
-    if (els.recallLoadEarlier) els.recallLoadEarlier.hidden = page.hiddenCount === 0;
-
-    // The 1-second recent-history refresh must not recreate a long list,
-    // steal the scroll position or repeatedly announce its contents.
-    const signature = sessionCounter + ":" + page.total + ":" + page.items.length;
-    if (signature === lastFullReviewSignature) return;
-    const priorTop = els.recallList.scrollTop;
-    const priorHeight = els.recallList.scrollHeight;
-    const wasNearBottom = priorHeight - priorTop - els.recallList.clientHeight <= 56;
-    const wasRendered = lastFullReviewSignature !== "";
-    els.recallList.replaceChildren();
-
-    if (!page.items.length) {
-      const empty = document.createElement("div");
-      empty.className = "recall-empty";
-      empty.textContent = "本次尚無已確認字幕。";
-      els.recallList.append(empty);
-    } else {
-      page.items.forEach((item, index) => {
-        const row = document.createElement("div");
-        row.className = "recall-item";
-        const time = document.createElement("span");
-        time.className = "recall-item-time";
-        const timeLabel = Number.isFinite(item.time)
-          ? new Date(item.time).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })
-          : "";
-        time.textContent = "第 " + (page.hiddenCount + index + 1) + " 段" +
-          (timeLabel ? " · " + timeLabel : "");
-        const text = document.createElement("div");
-        text.className = "recall-item-text";
-        text.textContent = item.text;
-        row.append(time, text);
-        els.recallList.append(row);
-      });
-    }
-
-    lastFullReviewSignature = signature;
-    if (!wasRendered || wasNearBottom) {
-      els.recallList.scrollTop = els.recallList.scrollHeight;
-    } else {
-      els.recallList.scrollTop = priorTop;
-    }
-    return;
-  }
-
-  lastFullReviewSignature = "";
-  els.recallList.classList.remove("full-session-review");
-  els.recallList.setAttribute("aria-live", "polite");
-  els.recallList.removeAttribute("aria-label");
-  els.recallList.removeAttribute("tabindex");
-  const now = Date.now();
-  const items = recentTranscriptItems(transcript, now, ROLLING_WINDOW_MS);
-  els.recallList.replaceChildren();
-
-  if (!items.length) {
-    const fallback = liveInterim(now) || recentRecognizedText(now);
-    const empty = document.createElement("div");
-    empty.className = "recall-empty";
-    empty.textContent = fallback || "目前沒有最近 30 秒的字幕。";
-    els.recallList.append(empty);
-    els.recallMeta.textContent = fallback ? "目前辨識中的內容" : "最近 30 秒";
-    return;
-  }
-
-  for (const item of items) {
-    const row = document.createElement("div");
-    row.className = "recall-item";
-
-    const time = document.createElement("span");
-    time.className = "recall-item-time";
-    time.textContent = relativeTranscriptTime(item.time, now);
-
-    const text = document.createElement("div");
-    text.className = "recall-item-text";
-    text.textContent = item.text;
-
-    row.append(time, text);
-    els.recallList.append(row);
-  }
-
-  els.recallMeta.textContent = "最近 30 秒 · " + items.length + " 段字幕";
+  lastFullReviewSignature = renderCaptionRecall({
+    els, recallView, sessionFinals, reviewVisibleCount, sessionCounter, lastFullReviewSignature,
+    transcript, liveInterim, recentRecognizedText, ROLLING_WINDOW_MS,
+  });
 }
 
 function showRecall() {

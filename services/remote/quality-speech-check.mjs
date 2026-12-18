@@ -83,17 +83,17 @@ try {
   await context.addInitScript(({ audio }) => {
     window.__events = [];
     const observe = () => {
-      const container = document.getElementById("captions");
-      const partial = document.getElementById("partial");
-      if (!container || !partial) return;
+      const container = document.getElementById("caption");
+      if (!container) return;
       let last = "";
       new MutationObserver(() => {
-        const value = (container.textContent || "") + "|" + (partial.textContent || "");
-        if (value !== last && value.replace("|", "").trim()) {
+        const value = container.textContent.trim();
+        if (value !== last && value && !["正在聆聽…", "正在啟動…", "字幕會顯示在這裡。"].includes(value)) {
           last = value;
-          window.__events.push({ at: performance.now(), length: value.replace("|", "").length, partial: Boolean(partial.textContent.trim()) });
+          window.__events.push({ at: performance.now(), length: value.length,
+            partial: document.getElementById("caption-mode").value === "live" });
         }
-      }).observe(container.parentElement, { subtree: true, childList: true, characterData: true });
+      }).observe(container, { subtree: true, childList: true, characterData: true });
     };
     window.addEventListener("DOMContentLoaded", observe, { once: true });
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async () => {
@@ -129,7 +129,7 @@ try {
     await page.locator("#settings-password").fill(password);
     await page.locator("#save-settings").click();
     await until(() => page.locator("#mode-description").textContent().then(x => x.includes(mode === "quality" ? "1.7B" : "0.6B")), 30000, "settings");
-    await page.locator("#listen").click();
+    await page.locator("#start").click();
     await until(async () => {
       const message = await page.locator("#activity").textContent();
       const error = await page.locator("#error").textContent();
@@ -140,7 +140,7 @@ try {
     await until(() => page.evaluate(() => window.__ended), 90000, "synthetic playback");
     if (mode === "quality") {
       await until(() => page.evaluate(() => window.__events.length >= 2), 120000, "quality captions");
-      await page.locator("#stop-listen").click();
+      await page.locator("#stop").click();
       await until(() => page.locator("#activity").textContent().then(x => x === "字幕已停止。"), 150000, "quality stop");
     } else {
       await until(() => page.evaluate(() => window.__events.filter(event => event.partial).length >= 2), 120000, "live partial captions");
@@ -154,7 +154,7 @@ try {
       updates: window.__events.length, firstCaptionMs: window.__events.length ? Math.round(window.__events[0].at - window.__started) : null,
       diagnostic: document.getElementById("diagnostics").textContent,
       latency: document.getElementById("latency-summary").textContent,
-      captionPresent: Boolean(document.getElementById("captions").textContent.trim() || document.getElementById("partial").textContent.trim()),
+      captionPresent: window.__events.length > 0,
     }));
     if (data.updates < 2) throw new Error(mode + " did not produce continuous captions.");
     results.push({ mode, ...data });

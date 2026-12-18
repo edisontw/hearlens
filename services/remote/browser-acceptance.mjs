@@ -120,14 +120,17 @@ try {
   await until(async () => (await text("connection")) === "已連線", 30000, "control page");
   const layout = await devtools.evaluate("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,button:document.getElementById('enable').getBoundingClientRect().height})");
   if (layout.scroll > layout.width || layout.button < 44) throw new Error("Mobile layout failed.");
+  if (!(await devtools.evaluate("Boolean(document.getElementById('start'))"))) {
+    throw new Error("The running controller does not use the shared caption page yet.");
+  }
   started = true;
   await click("enable");
   await until(async () => (await text("service")) === "已啟用", 200000, "enable service");
   console.log("Mobile layout and service enable passed.");
-  await click("listen");
+  await click("start");
   await until(async () => (await text("activity")) === "正在接收麥克風音訊。", 620000, "fake microphone stream");
   await until(() => devtools.binaryFrames > 0, 20000, "audio frames");
-  await click("stop-listen");
+  await click("stop");
   await until(async () => (await text("activity")) === "字幕已停止。", 150000, "stop captions");
   console.log("Fake microphone, WebSocket audio and caption stop passed.");
   await devtools.call("Network.emulateNetworkConditions", { offline: true, latency: 0,

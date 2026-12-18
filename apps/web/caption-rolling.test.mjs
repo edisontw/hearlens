@@ -3,6 +3,8 @@ import test from "node:test";
 import fs from "node:fs";
 
 const main = fs.readFileSync("apps/web/main.js", "utf8");
+const view = fs.readFileSync("apps/web/caption-view.mjs", "utf8");
+const recallView = fs.readFileSync("apps/web/caption-recall-view.mjs", "utf8");
 const recent = fs.readFileSync("apps/web/transcript-window.mjs", "utf8");
 const html = fs.readFileSync("apps/web/index.html", "utf8");
 const build = JSON.parse(fs.readFileSync("apps/web/build.json", "utf8"));
@@ -17,11 +19,11 @@ test("rolling window refresh is bounded and has an explicit shutdown path", () =
 });
 
 test("live captions update text only on changes without re-announcing every second", () => {
-  assert.match(main, /if \(els\.caption\.textContent === text\) return/);
+  assert.match(view, /if \(caption\.textContent === text\) return/);
   assert.match(main, /updateCaptionDisplay\(nextText\)/);
   assert.match(main, /retainedCaptionText\(\s*displayFinals, lastDisplayFinal, interimText, lastInterimAt, now, ROLLING_WINDOW_MS\)/);
   assert.match(main, /lastInterimAt = interimText\.trim\(\) \? Date\.now\(\) : null/);
-  assert.match(main, /const fallback = liveInterim\(now\) \|\| recentRecognizedText\(now\)/);
+  assert.match(recallView, /const fallback = liveInterim\(now\) \|\| recentRecognizedText\(now\)/);
   assert.match(main, /recentTranscriptText\(items\) \|\|\s*liveInterim\(\)/);
 });
 

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { ServiceManager } from "./service-manager.mjs";
 import { readConfig, inspectDependencies, launchWebWorker } from "./runtime.mjs";
 import { createGateway } from "./gateway.mjs";
-import { serveRemoteAsset } from "./static-assets.mjs";
+import { selectRemoteAssetRenderer } from "./static-assets.mjs";
 import { shouldStopForIdle } from "./idle-policy.mjs";
 import { readSettings, writeSettings } from "./settings.mjs";
 
@@ -13,6 +13,7 @@ const index = process.argv.indexOf("--config");
 if (index < 0 || !process.argv[index + 1]) throw new Error("Missing --config.");
 const configPath = process.argv[index + 1];
 const config = await readConfig(configPath);
+const servePageAsset = selectRemoteAssetRenderer(config);
 const logPath = join(dirname(configPath), "controller.log");
 const settingsPath = join(dirname(configPath), "settings.json");
 function log(event) {
@@ -63,7 +64,7 @@ async function start() {
 }
 function servePage(request, response, mode, path, origin) {
   if (!origin) return false;
-  return serveRemoteAsset(request, response, path, origin);
+  return servePageAsset(request, response, path, origin);
 }
 gateway = createGateway({ config, getAuthConfig: () => readConfig(configPath), isEnabled: () => manager.state === "running",
   getStatus: status, start, stop, servePage, getSettings: () => readSettings(settingsPath),
