@@ -6,26 +6,76 @@ const ui = Object.fromEntries(["connection", "service", "model", "gpu", "retry",
   .map(id => [id, element(id)]));
 const stateNames = { stopped: "已關閉", starting: "啟用中", running: "已啟用",
   stopping: "關閉中", recovering: "復原中", error: "異常" };
-let status = null, connected = false, busy = false, provider = null;
+let status = null, connected = false, busy = false, provider = null, authenticated = false;
+const loginPanel = element("login-panel"), loginForm = element("login-form"), passwordInput = element("password");
+const loginButton = element("login"), loginMessage = element("login-message"), protectedPanel = element("protected");
+const settingsForm = element("settings-form"), languageInput = element("language");
+const settingsPassword = element("settings-password"), settingsMessage = element("settings-message");
+let languageMode = "zh";
 let captionState = "idle", activity = "", errorMessage = "", partial = "", transcript = "";
 let statusRequest = null;
 
-async function request(path, method = "GET", timeout = 15000) {
+async function request(path, method = "GET", timeout = 15000, body = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    const response = await fetch(path, { method, credentials: "omit", cache: "no-store",
+    const response = await fetch(path, { method, credentials: "same-origin", cache: "no-store",
       signal: controller.signal, ...(method === "POST" ? {
-        headers: { "Content-Type": "application/json" }, body: "{}",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       } : {}) });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "服務回應失敗。");
+    if (!response.ok) { const error = new Error(data.error || "服務回應失敗。"); error.status = response.status; throw error; }
     return data;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("服務回應逾時。");
-    if (error instanceof TypeError) throw new Error("私人服務連線失敗，請確認 Tailscale 連線。");
+    if (error instanceof TypeError) throw new Error("私人服務連線失敗，請確認 HTTPS 連線。");
     throw error;
   } finally { clearTimeout(timer); }
+}
+
+function setAuthenticated(value) {
+  if (authenticated && !value) {
+    discardCapture();
+    forgetCaptions();
+    status = null;
+    connected = false;
+    settingsPassword.value = "";
+    languageMode = "zh";
+  }
+  authenticated = value;
+  loginPanel.hidden = value;
+  protectedPanel.hidden = !value;
+  render();
+}
+
+async function loadSettings() {
+  try {
+    const settings = await request("/api/control/settings");
+    if (["zh", "auto", "en"].includes(settings.languageMode)) {
+      languageMode = settings.languageMode;
+      languageInput.value = languageMode;
+    }
+    settingsMessage.textContent = "設定會在下次開始字幕時套用。";
+  } catch (error) { settingsMessage.textContent = error.message; }
+}
+
+async function checkSession() {
+  try {
+    const session = await request("/api/auth/session");
+    loginButton.disabled = !session.configured;
+    if (!session.configured) loginMessage.textContent = "請先在 Windows 執行 Set-HearLensPassword.ps1 設定密碼。";
+    else if (!session.authenticated) loginMessage.textContent = "輸入密碼後即可操作服務。";
+    const wasAuthenticated = authenticated;
+    setAuthenticated(session.authenticated);
+    if (session.authenticated) {
+      if (!wasAuthenticated) await loadSettings();
+      await refresh();
+    }
+  } catch (error) {
+    setAuthenticated(false);
+    loginButton.disabled = true;
+    loginMessage.textContent = error.message;
+  }
 }
 
 function render() {
@@ -67,12 +117,17 @@ function discardCapture() {
 }
 
 async function refresh() {
+  if (!authenticated) return;
   if (statusRequest) return statusRequest;
   statusRequest = (async () => {
     try {
       status = await request("/api/control/status");
       connected = true;
     } catch (error) {
+      if (error.status === 401) {
+        setAuthenticated(false);
+        loginMessage.textContent = "工作階段已失效，請重新登入。";
+      }
       connected = false;
       errorMessage = error.message;
       if (provider) {
@@ -116,7 +171,8 @@ function startCaptions() {
   captionState = "starting";
   activity = "正在啟動字幕，首次載入模型可能需要數分鐘。";
   const current = new EdisonQwen3StreamProvider({
-    endpoint: location.origin, sameOrigin: true, languageMode: "zh", captureMode: "raw",
+    endpoint: location.origin, sameOrigin: true,
+    allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode, captureMode: "raw",
     onStatus: item => {
       if (provider !== current) return;
       if (item.state === "loading") activity = "正在載入 Qwen 模型，請保持頁面開啟。";
@@ -178,12 +234,49 @@ async function stopCaptions() {
   }
 }
 
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const password = passwordInput.value;
+  passwordInput.value = "";
+  loginButton.disabled = true;
+  loginMessage.textContent = "正在登入。";
+  try {
+    await request("/api/auth/login", "POST", 15000, { password });
+    setAuthenticated(true);
+    await loadSettings();
+    await refresh();
+  } catch (error) { loginMessage.textContent = error.message; }
+  finally { loginButton.disabled = false; }
+});
+settingsForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const password = settingsPassword.value, selected = languageInput.value;
+  settingsPassword.value = "";
+  const button = element("save-settings");
+  button.disabled = true;
+  try {
+    const result = await request("/api/control/settings", "POST", 15000, { password, languageMode: selected });
+    languageMode = result.languageMode;
+    languageInput.value = languageMode;
+    settingsMessage.textContent = "設定已儲存，將在下次開始字幕時套用。";
+  } catch (error) { settingsMessage.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+element("logout").addEventListener("click", async () => {
+  discardCapture();
+  forgetCaptions();
+  try {
+    await request("/api/auth/logout", "POST");
+    setAuthenticated(false);
+    loginMessage.textContent = "已登出。";
+  } catch (error) { errorMessage = error.message; render(); }
+});
 ui.enable.addEventListener("click", () => void serviceAction("start"));
 ui.listen.addEventListener("click", startCaptions);
 ui["stop-listen"].addEventListener("click", () => void stopCaptions());
 ui.shutdown.addEventListener("click", () => void serviceAction("stop"));
 ui.retry.addEventListener("click", () => { errorMessage = ""; void refresh(); });
-window.addEventListener("online", () => { errorMessage = ""; void refresh(); });
+window.addEventListener("online", () => { errorMessage = ""; void checkSession(); });
 window.addEventListener("offline", () => {
   connected = false;
   errorMessage = "裝置已離線。";
@@ -197,10 +290,10 @@ document.addEventListener("visibilitychange", () => {
       activity = "頁面已離開，字幕已停止。返回後可重新開始。";
       render();
     }
-  } else { void refresh(); }
+  } else { void checkSession(); }
 });
 window.addEventListener("pagehide", () => { discardCapture(); forgetCaptions(); render(); });
-window.addEventListener("pageshow", () => { if (!document.hidden) void refresh(); });
-setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+window.addEventListener("pageshow", () => { if (!document.hidden) void checkSession(); });
+setInterval(() => { if (!document.hidden) { if (authenticated) void refresh(); else void checkSession(); } }, 15000);
 render();
-void refresh();
+void checkSession();

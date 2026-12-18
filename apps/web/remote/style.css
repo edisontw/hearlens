@@ -62,3 +62,12 @@ footer { padding: 0 .3rem; font-size: .85rem; line-height: 1.6; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+#login-form { display: grid; gap: .7rem; }
+#login-form input { width: 100%; min-height: 3.4rem; padding: .65rem; border: 1px solid #49657e; border-radius: .75rem; background: #0d2033; color: #edf5fb; font: inherit; }
+#login-form input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+#logout { min-height: 2.8rem; padding: .4rem 1rem; margin-bottom: .8rem; }
+
+#settings-form { display: grid; gap: .7rem; }
+#settings-form input, #settings-form select { width: 100%; min-height: 3.4rem; padding: .65rem; border: 1px solid #49657e; border-radius: .75rem; background: #0d2033; color: #edf5fb; font: inherit; }
+#settings-form input:focus-visible, #settings-form select:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }

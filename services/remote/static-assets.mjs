@@ -22,7 +22,9 @@ export async function serveRemoteAsset(request, response, path, origin) {
   if (!asset || !["GET", "HEAD"].includes(request.method)) return false;
   try {
     const file = resolve(root, asset);
-    const body = await readFile(file);
+    const raw = await readFile(file);
+    const body = path === "/" ? Buffer.from(raw.toString("utf8").replace(
+      '<meta name="hearlens-origin" content="">', '<meta name="hearlens-origin" content="' + origin + '">')) : raw;
     const websocketOrigin = origin.replace(/^http/, "ws");
     response.writeHead(200, {
       "content-type": types.get(extname(file)), "content-length": body.length,

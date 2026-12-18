@@ -15,7 +15,7 @@ jobs:
       - name: Unit tests and JavaScript syntax
         run: npm test
       - name: Personal service lifecycle and gateway tests
-        run: node --test services/remote/service-manager.test.mjs services/remote/gateway.test.mjs services/remote/gateway-integration.test.mjs services/remote/idle-policy.test.mjs services/remote/static-assets.test.mjs apps/web/stt/providers/edison-qwen3-stream.test.mjs services/remote/tls-gateway.test.mjs
+        run: node --test services/remote/*.test.mjs apps/web/stt/providers/edison-qwen3-stream.test.mjs
       - name: Parse Windows service scripts
         shell: pwsh
         run: |

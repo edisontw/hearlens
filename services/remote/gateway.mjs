@@ -1,23 +1,14 @@
 import { request as httpRequest } from "node:http";
+import { remoteSettings } from "./access-origin.mjs";
+import { createPasswordSessions } from "./password-sessions.mjs";
+import { validLanguage } from "./settings.mjs";
+export { remoteSettings } from "./access-origin.mjs";
 
 const model = "qwen3-asr-0.6b-vllm";
 const loadPath = "/api/v1/asr/models/" + model + "/load";
 const streamPath = "/api/v1/asr/stream/" + model;
 const statusPath = "/api/v1/asr/status";
 const upstream = "http://127.0.0.1:8765";
-
-export function remoteSettings(config) {
-  try {
-    const value = config.remote;
-    if (!value || typeof value.origin !== "string" || typeof value.login !== "string") return null;
-    const url = new URL(value.origin);
-    if (url.protocol !== "https:" || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/.test(url.hostname) ||
-        url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-        (url.port && url.port !== "8443") || value.origin.replace(/\/$/, "") !== url.origin ||
-        !/^[^\s,@]+@[^\s,@]+$/.test(value.login) || value.login.length > 254) return null;
-    return { origin: url.origin, host: url.host, login: value.login.toLowerCase() };
-  } catch { return null; }
-}
 
 function refererOrigin(value) {
   try { return new URL(value).origin; } catch { return null; }
@@ -30,13 +21,11 @@ export function authorizeBrowser(request, { mode, remote, localPort, controlPort
   if (!isLoopback(request.socket.remoteAddress)) return false;
   let expected;
   if (mode === "remote") {
-    if (!remote || typeof headers["tailscale-user-login"] !== "string" ||
-        headers["tailscale-user-login"].toLowerCase() !== remote.login) return false;
-    if (![remote.host, "127.0.0.1:" + controlPort].includes(headers.host)) return false;
+    if (!remote || headers.host !== remote.host) return false;
     expected = remote.origin;
   } else if (mode === "local") {
     if (headers.host !== "127.0.0.1:" + localPort ||
-        Object.keys(headers).some(key => key.startsWith("tailscale-") || key.startsWith("x-forwarded-"))) return false;
+        Object.keys(headers).some(key => key === "forwarded" || key.startsWith("x-forwarded-"))) return false;
     expected = "http://127.0.0.1:" + localPort;
   } else return false;
   const origin = headers.origin;
@@ -55,6 +44,17 @@ function json(response, status, data) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store", "x-content-type-options": "nosniff" });
   response.end(JSON.stringify(data));
+}
+async function smallJson(request) {
+  if (Number(request.headers["content-length"] || 0) > 2048) throw new Error("body");
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 2048) throw new Error("body");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 async function emptyObject(request) {
   if (Number(request.headers["content-length"] || 0) > 1024) throw new Error("body");
@@ -84,13 +84,34 @@ function rejectUpgrade(socket, status = 403) {
   if (!socket.destroyed) socket.end("HTTP/1.1 " + status + " Rejected\r\nConnection: close\r\n\r\n");
 }
 
-export function createGateway({ config, isEnabled, getStatus, start, stop, servePage, onActivity = () => {}, upstreamUrl = upstream }) {
+export function createGateway({ config, getAuthConfig = async () => config, isEnabled, getStatus, start, stop, servePage,
+  getSettings = async () => ({ languageMode: "zh" }), saveSettings = async () => { throw new Error("Unavailable"); },
+  onActivity = () => {}, upstreamUrl = upstream }) {
   const target = new URL(upstreamUrl);
   if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" || target.pathname !== "/" || target.search || target.hash || target.username || target.password) throw new Error("Invalid loopback upstream");
-  const remote = remoteSettings(config);
+  let remote = null;
+  const sessions = createPasswordSessions();
   const localPort = config.controlPort + 2;
+  const remotePort = config.controlPort + 3;
   const streams = new Set();
   const pending = new Set();
+  async function refreshAccess() {
+    const current = await getAuthConfig();
+    const next = remoteSettings(current);
+    const originChanged = (remote?.origin || "") !== (next?.origin || "");
+    const passwordChanged = sessions.update(current.password);
+    remote = next;
+    if (originChanged || passwordChanged) {
+      sessions.reset();
+      closeConnections();
+    }
+    for (const stream of streams) if (!sessions.active(stream.session)) {
+      stream.request?.destroy(); stream.upstream?.destroy(); stream.client.destroy();
+    }
+  }
+  function expectedOrigin(mode) {
+    return mode === "local" ? "http://127.0.0.1:" + localPort : remote?.origin;
+  }
   function authorize(request, mode, extra = {}) {
     return authorizeBrowser(request, { mode, remote, localPort, controlPort: config.controlPort, ...extra });
   }
@@ -105,13 +126,68 @@ export function createGateway({ config, isEnabled, getStatus, start, stop, serve
   async function handleHttp(request, response, mode) {
     const path = request.url || "";
     const navigation = path === "/" && (request.method === "GET" || request.method === "HEAD");
+    try { await refreshAccess(); } catch { return json(response, 503, { error: "控制設定無法讀取。" }); }
     if (!authorize(request, mode, { navigation })) return json(response, 403, { error: "Forbidden" });
-    onActivity();
     const assetPath = path.split("?")[0];
     if (navigation || (["GET", "HEAD"].includes(request.method) &&
         (assetPath.startsWith("/remote/") || assetPath.startsWith("/stt/providers/")))) {
-      const served = await servePage(request, response, mode, assetPath);
+      const served = await servePage(request, response, mode, assetPath, expectedOrigin(mode));
       if (served !== false) return;
+    }
+    const origin = expectedOrigin(mode);
+    const session = sessions.lookup(request, mode, origin);
+    if (path === "/api/auth/session" && request.method === "GET")
+      return json(response, 200, { configured: sessions.configured, authenticated: Boolean(session) });
+    if (path === "/api/auth/login" && request.method === "POST") {
+      let body;
+      try {
+        if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] || "")) throw new Error("body");
+        body = await smallJson(request);
+        if (!body || Array.isArray(body) || Object.keys(body).length !== 1 || typeof body.password !== "string") throw new Error("body");
+      } catch { return json(response, 400, { error: "登入資料格式錯誤。" }); }
+      let result;
+      try { result = await sessions.login(body.password, mode, origin); }
+      catch { return json(response, 503, { error: "無法驗證密碼。" }); }
+      if (result.status !== 200) {
+        const error = result.status === 429 ? "嘗試次數過多，請稍後再試。" :
+          result.status === 503 ? "尚未設定 HearLens 密碼，請先在 Windows 設定。" : "密碼錯誤。";
+        return json(response, result.status, { error });
+      }
+      response.setHeader("set-cookie", result.cookie);
+      onActivity();
+      return json(response, 200, { authenticated: true });
+    }
+    if (!session) return json(response, 401, { error: "請先輸入密碼登入。" });
+    if (path === "/api/auth/logout" && request.method === "POST") {
+      try { await emptyObject(request); } catch { return json(response, 400, { error: "Invalid request" }); }
+      const result = sessions.logout(request, mode);
+      for (const stream of streams) if (stream.session === result.token) {
+        stream.request?.destroy(); stream.upstream?.destroy(); stream.client.destroy();
+      }
+      response.setHeader("set-cookie", result.cookie);
+      return json(response, 200, { authenticated: false });
+    }
+    onActivity();
+    if (path === "/api/control/settings" && request.method === "GET") {
+      try { return json(response, 200, await getSettings()); }
+      catch { return json(response, 503, { error: "無法讀取字幕設定。" }); }
+    }
+    if (path === "/api/control/settings" && request.method === "POST") {
+      let body;
+      try {
+        if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] || "")) throw new Error("body");
+        body = await smallJson(request);
+        if (!body || Array.isArray(body) || Object.keys(body).length !== 2 || !validLanguage(body.languageMode) || typeof body.password !== "string") throw new Error("body");
+      } catch { return json(response, 400, { error: "字幕設定格式錯誤。" }); }
+      let confirmation;
+      try { confirmation = await sessions.confirm(body.password); }
+      catch { return json(response, 503, { error: "無法驗證密碼。" }); }
+      if (confirmation.status !== 200) return json(response, confirmation.status, { error: confirmation.status === 429 ? "嘗試次數過多，請稍後再試。" : "密碼錯誤，設定未變更。" });
+      try {
+        await refreshAccess();
+        if (!sessions.lookup(request, mode, origin)) return json(response, 401, { error: "工作階段已失效。" });
+        return json(response, 200, await saveSettings(body.languageMode));
+      } catch { return json(response, 503, { error: "無法儲存字幕設定。" }); }
     }
     if (path === "/api/control/status" && request.method === "GET") {
       try { return json(response, 200, { ...await getStatus(), activeStreams: streams.size }); }
@@ -150,8 +226,11 @@ export function createGateway({ config, isEnabled, getStatus, start, stop, serve
     } catch { return json(response, 503, { error: "Edison ASR 連線失敗。" }); }
     finally { pending.delete(controller); response.off("close", cancel); }
   }
-  function handleUpgrade(request, client, head, mode) {
+  async function handleUpgrade(request, client, head, mode) {
+    try { await refreshAccess(); } catch { return rejectUpgrade(client, 503); }
     if (!authorize(request, mode, { upgrade: true })) return rejectUpgrade(client);
+    const session = sessions.lookup(request, mode, expectedOrigin(mode));
+    if (!session) return rejectUpgrade(client, 401);
     const key = request.headers["sec-websocket-key"];
     if (request.url !== streamPath || request.method !== "GET" ||
         String(request.headers.upgrade).toLowerCase() !== "websocket" ||
@@ -160,9 +239,12 @@ export function createGateway({ config, isEnabled, getStatus, start, stop, serve
     if (!isEnabled()) return rejectUpgrade(client, 409);
     if (streams.size >= 2) return rejectUpgrade(client, 429);
     onActivity();
-    const entry = { client, request: null, upstream: null };
+    const entry = { client, request: null, upstream: null, session: session.token };
+    const expiryTimer = setTimeout(() => client.destroy(), Math.max(1, session.expires - Date.now()));
+    expiryTimer.unref();
     streams.add(entry);
     const cleanup = () => {
+      clearTimeout(expiryTimer);
       streams.delete(entry);
       entry.request?.destroy();
       entry.upstream?.destroy();
@@ -193,6 +275,6 @@ export function createGateway({ config, isEnabled, getStatus, start, stop, serve
     proxy.on("error", () => { if (!entry.upstream) rejectUpgrade(client, 502); else client.destroy(); });
     proxy.end();
   }
-  return { handleHttp, handleUpgrade, closeConnections, get activeStreams() { return streams.size; },
-    localPort, remoteEnabled: Boolean(remote) };
+  return { handleHttp, handleUpgrade, closeConnections, refreshAccess, get activeStreams() { return streams.size; },
+    localPort, remotePort, get remoteEnabled() { return Boolean(remote); } };
 }
