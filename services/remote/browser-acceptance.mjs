@@ -3,9 +3,11 @@ import { spawn } from "node:child_process";
 import { access, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { loginForChecks } from "./check-auth.mjs";
 
 if (!process.argv.includes("--live")) throw new Error("Pass --live to test the running local controller and GPU.");
 const origin = "http://127.0.0.1:18445";
+const cookie = await loginForChecks(origin);
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms));
 async function until(check, timeout, description) {
   const deadline = Date.now() + timeout;
@@ -16,13 +18,13 @@ async function until(check, timeout, description) {
   throw new Error("Timed out: " + description);
 }
 async function localStatus() {
-  const response = await fetch(origin + "/api/control/status", { headers: { origin },
+  const response = await fetch(origin + "/api/control/status", { headers: { origin, cookie },
     signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Local status unavailable");
   return response.json();
 }
 async function stopOwnedService() {
-  const response = await fetch(origin + "/api/control/stop", { method: "POST", headers: { origin,
+  const response = await fetch(origin + "/api/control/stop", { method: "POST", headers: { origin, cookie,
     "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error("Could not stop the test service");
 }
@@ -107,6 +109,8 @@ try {
   await devtools.call("Runtime.enable");
   await devtools.call("Page.enable");
   await devtools.call("Network.enable");
+  const [cookieName, cookieValue] = cookie.split("=");
+  await devtools.call("Network.setCookie", { url: origin, name: cookieName, value: cookieValue, httpOnly: true, sameSite: "Strict" });
   await devtools.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844,
     deviceScaleFactor: 3, mobile: true });
   await devtools.call("Page.navigate", { url: origin + "/" });

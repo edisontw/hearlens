@@ -1,5 +1,5 @@
 // TLS transport test with an in-memory, short-lived test certificate.
-// The identity injection simulates Tailscale Serve and does not validate Tailscale itself.
+// The proxy represents an HTTPS terminator; its certificate is verified by the client.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,8 +7,9 @@ import { createServer as httpServer } from "node:http";
 import { createServer as httpsServer, request as httpsRequest } from "node:https";
 import { createHash, randomBytes } from "node:crypto";
 import { createGateway } from "./gateway.mjs";
+import { createPasswordRecord } from "./password-sessions.mjs";
 
-const certificateScript = "$ErrorActionPreference = 'Stop'\n$rsa = [Security.Cryptography.RSA]::Create(2048)\n$request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=host.example.ts.net', $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)\n$san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()\n$san.AddDnsName('host.example.ts.net')\n$request.CertificateExtensions.Add($san.Build())\n$cert = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddDays(1))\ntry {\n  $result = @{ pfx = [Convert]::ToBase64String($cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx)); der = [Convert]::ToBase64String($cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert)) }\n  $result | ConvertTo-Json -Compress\n} finally { $cert.Dispose(); $rsa.Dispose() }";
+const certificateScript = "$ErrorActionPreference = 'Stop'\n$rsa = [Security.Cryptography.RSA]::Create(2048)\n$request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=hearlens.example.test', $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)\n$san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()\n$san.AddDnsName('hearlens.example.test')\n$request.CertificateExtensions.Add($san.Build())\n$cert = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-5), [DateTimeOffset]::UtcNow.AddDays(1))\ntry {\n  $result = @{ pfx = [Convert]::ToBase64String($cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx)); der = [Convert]::ToBase64String($cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert)) }\n  $result | ConvertTo-Json -Compress\n} finally { $cert.Dispose(); $rsa.Dispose() }";
 function listen(server) {
   return new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
 }
@@ -50,45 +51,42 @@ test("HTTPS and WSS pass through the authenticated gateway with certificate veri
     });
   });
   const upstreamPort = await listen(upstream);
-  const origin = "https://host.example.ts.net";
-  const gateway = createGateway({ config: { controlPort: 18443, remote: { origin, login: "owner@example.com" } },
+  const origin = "https://hearlens.example.test";
+  const password = "synthetic fixture password 123";
+  const gateway = createGateway({ config: { controlPort: 18443, accessOrigin: origin, password: await createPasswordRecord(password) },
     upstreamUrl: "http://127.0.0.1:" + upstreamPort, isEnabled: () => true,
     getStatus: async () => ({ state: "running" }), start: async () => ({}), stop: async () => ({}),
     servePage: (_req, res) => res.end("page") });
-  function identity(req) {
-    req.headers["tailscale-user-login"] = req.headers["x-test-identity"] || "owner@example.com";
-    delete req.headers["x-test-identity"];
-  }
-  const tls = httpsServer({ pfx: cert.pfx }, (req, res) => {
-    identity(req); void gateway.handleHttp(req, res, "remote");
-  });
-  tls.on("upgrade", (req, socket, head) => {
-    identity(req); gateway.handleUpgrade(req, socket, head, "remote");
-  });
+  const tls = httpsServer({ pfx: cert.pfx }, (req, res) => void gateway.handleHttp(req, res, "remote"));
+  tls.on("upgrade", (req, socket, head) => void gateway.handleUpgrade(req, socket, head, "remote"));
   const port = await listen(tls);
-  const options = { hostname: "127.0.0.1", port, servername: "host.example.ts.net",
-    ca: cert.ca, rejectUnauthorized: true, agent: false, headers: { host: "host.example.ts.net", origin } };
-  function get(path, headers = {}) {
+  const options = { hostname: "127.0.0.1", port, servername: "hearlens.example.test",
+    ca: cert.ca, rejectUnauthorized: true, agent: false, headers: { host: "hearlens.example.test", origin } };
+  function get(path, headers = {}, method = "GET", body = "") {
     return new Promise((resolve, reject) => {
-      const req = httpsRequest({ ...options, path, headers: { ...options.headers, ...headers } }, res => {
+      const req = httpsRequest({ ...options, path, method, headers: { ...options.headers, ...headers } }, res => {
         const authorized = res.socket.authorized;
         let body = ""; res.setEncoding("utf8"); res.on("data", chunk => { body += chunk; });
-        res.on("end", () => resolve({ status: res.statusCode, body, authorized }));
+        res.on("end", () => resolve({ status: res.statusCode, body, authorized, headers: res.headers }));
       });
-      req.on("error", reject); req.end();
+      req.on("error", reject); req.end(body);
     });
   }
   let client;
   try {
-    const health = await get("/health");
+    assert.equal((await get("/health")).status, 401);
+    const login = await get("/api/auth/login", { "content-type": "application/json" }, "POST", JSON.stringify({ password }));
+    assert.equal(login.authorized, true);
+    assert.equal(login.status, 200);
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    const health = await get("/health", { cookie });
     assert.equal(health.authorized, true);
     assert.equal(health.status, 200);
     assert.deepEqual(JSON.parse(health.body), { status: "ok" });
-    assert.equal((await get("/health", { "x-test-identity": "other@example.com" })).status, 403);
-    assert.equal((await get("/health", { origin: "https://evil.example" })).status, 403);
+    assert.equal((await get("/health", { cookie, origin: "https://evil.example" })).status, 403);
     client = await new Promise((resolve, reject) => {
       const req = httpsRequest({ ...options, path: "/api/v1/asr/stream/qwen3-asr-0.6b-vllm",
-        headers: { ...options.headers, connection: "Upgrade", upgrade: "websocket",
+        headers: { ...options.headers, cookie, connection: "Upgrade", upgrade: "websocket",
           "sec-websocket-version": "13", "sec-websocket-key": randomBytes(16).toString("base64") } });
       req.on("upgrade", (res, socket) => {
         if (!socket.authorized || res.statusCode !== 101) { socket.destroy(); reject(new Error("WSS not verified")); }

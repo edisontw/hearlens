@@ -38,13 +38,11 @@ async function fetchJson(url, options = {}, timeoutMs = 15_000, fetchImpl = fetc
   }
 }
 
-export function validateEdisonQwenStreamEndpoint(endpoint, pageUrl, sameOrigin = false) {
+export function validateEdisonQwenStreamEndpoint(endpoint, pageUrl, sameOrigin = false, allowedOrigin = null) {
   if (!sameOrigin) return validateEdisonLocalEndpoint(endpoint, pageUrl);
   const page = new URL(pageUrl);
   const target = new URL(endpoint);
-  const privateHttps = page.protocol === "https:" &&
-    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/.test(page.hostname) &&
-    (!page.port || page.port === "8443");
+  const privateHttps = page.protocol === "https:" && allowedOrigin === page.origin;
   const localPreview = page.protocol === "http:" && page.hostname === "127.0.0.1" && page.port === "18445";
   if ((!privateHttps && !localPreview) || target.origin !== page.origin || target.username ||
       target.password || target.pathname !== "/" || target.search || target.hash) {
@@ -88,7 +86,7 @@ export async function ensureQwenVllmLoaded({ endpoint, fetchImpl = fetch, signal
 }
 
 export class EdisonQwen3StreamProvider {
-  constructor({ endpoint = "http://127.0.0.1:8765", sameOrigin = false, languageMode = "zh", context = "",
+  constructor({ endpoint = "http://127.0.0.1:8765", sameOrigin = false, allowedOrigin = null, languageMode = "zh", context = "",
     inputDeviceId = "", inputGain = 1, inputMode = "adaptive", captureMode = "raw",
     normalizationConfig = {}, onPartial = () => {}, onFinal = () => {}, onStatus = () => {},
     onError = () => {}, onDebug = () => {}, WebSocketImpl = globalThis.WebSocket,
@@ -97,6 +95,7 @@ export class EdisonQwen3StreamProvider {
     this.label = "Edison Qwen3-ASR 官方 vLLM 串流";
     this.endpoint = endpoint;
     this.sameOrigin = sameOrigin === true;
+    this.allowedOrigin = allowedOrigin;
     this.languageMode = languageMode;
     this.context = context;
     this.inputDeviceId = String(inputDeviceId || "");
@@ -110,7 +109,7 @@ export class EdisonQwen3StreamProvider {
     this.onError = onError;
     this.onDebug = onDebug;
     this.WebSocketImpl = WebSocketImpl;
-    this.fetchImpl = fetchImpl;
+    this.fetchImpl = this.sameOrigin ? (url, options) => fetchImpl(url, { ...options, credentials: "same-origin" }) : fetchImpl;
     this.active = false;
     this.stopping = false;
     this.stream = null;
@@ -139,7 +138,7 @@ export class EdisonQwen3StreamProvider {
 
   async start() {
     if (this.active || this.socket) return;
-    this.endpoint = validateEdisonQwenStreamEndpoint(this.endpoint, window.location.href, this.sameOrigin);
+    this.endpoint = validateEdisonQwenStreamEndpoint(this.endpoint, window.location.href, this.sameOrigin, this.allowedOrigin);
     if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) {
       throw new Error("此瀏覽器無法建立本機麥克風音訊串流。");
     }

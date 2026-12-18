@@ -131,18 +131,19 @@ test("Qwen audio worklet transfers every sample and bounds pending blocks", asyn
 
 
 test("explicit same-origin mode accepts only the private HTTPS or local preview origin", () => {
-  const privateOrigin = "https://host.example.ts.net";
-  assert.equal(validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/", true), privateOrigin);
+  const privateOrigin = "https://hearlens.example.test";
+  assert.equal(validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/", true, privateOrigin), privateOrigin);
   assert.equal(validateEdisonQwenStreamEndpoint("http://127.0.0.1:18445", "http://127.0.0.1:18445/", true),
     "http://127.0.0.1:18445");
   for (const [endpoint, page] of [
-    ["https://other.example.ts.net", privateOrigin + "/"],
+    ["https://other.example.test", privateOrigin + "/"],
     [privateOrigin + "/api", privateOrigin + "/"],
     [privateOrigin + "?x=1", privateOrigin + "/"],
     ["https://evil.example", "https://evil.example/"],
     ["http://127.0.0.1:8765", "http://127.0.0.1:8765/"],
-    ["https://user@host.example.ts.net", privateOrigin + "/"],
-  ]) assert.throws(() => validateEdisonQwenStreamEndpoint(endpoint, page, true));
+    ["https://user@hearlens.example.test", privateOrigin + "/"],
+  ]) assert.throws(() => validateEdisonQwenStreamEndpoint(endpoint, page, true, privateOrigin));
+  assert.throws(() => validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/", true));
   assert.throws(() => validateEdisonQwenStreamEndpoint(privateOrigin, privateOrigin + "/"));
 });
 
@@ -157,13 +158,13 @@ test("Safari capture is requested in the gesture and a cancelled permission stop
   }
   const microphone = new Promise(resolve => { resolveMicrophone = resolve; });
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    location: { href: "https://host.example.ts.net/" }, AudioContext: AudioContextMock,
+    location: { href: "https://hearlens.example.test/" }, AudioContext: AudioContextMock,
   } });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
     mediaDevices: { getUserMedia() { requested = true; return microphone; } },
   } });
   try {
-    const provider = new EdisonQwen3StreamProvider({ endpoint: "https://host.example.ts.net", sameOrigin: true,
+    const provider = new EdisonQwen3StreamProvider({ endpoint: "https://hearlens.example.test", sameOrigin: true, allowedOrigin: "https://hearlens.example.test",
       WebSocketImpl: function () {},
       fetchImpl: async url => ({ ok: true, json: async () => url.endsWith("/health") ? { status: "ok" } :
         { qwen3_vllm: { loaded: true, model_id: "qwen3-asr-0.6b-vllm" } } }) });

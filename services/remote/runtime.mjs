@@ -14,9 +14,10 @@ export async function readConfig(path) {
   const config = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
   if (config.version !== 1 || !/^[a-f0-9]{64}$/.test(config.token) ||
       !/^[a-f0-9-]{36}$/.test(config.instanceId) || !isAbsolute(config.edisonRoot) ||
-      !Number.isInteger(config.controlPort) || config.controlPort < 1024 || config.controlPort > 65533 ||
+      !Number.isInteger(config.controlPort) || config.controlPort < 1024 || config.controlPort > 65532 ||
       !Number.isInteger(config.webPort) || config.webPort < 1024 || config.webPort > 65535 ||
-      config.controlPort === config.webPort || config.controlPort + 2 === config.webPort || config.controlPort === 8765 || config.webPort === 8765) {
+      config.controlPort === config.webPort || config.controlPort + 2 === config.webPort || config.controlPort + 3 === config.webPort ||
+      config.controlPort === 8765 || config.controlPort + 2 === 8765 || config.controlPort + 3 === 8765 || config.webPort === 8765) {
     throw new Error("HearLens 控制設定無效。");
   }
   return config;

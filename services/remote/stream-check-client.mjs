@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
+import { loginForChecks } from "./check-auth.mjs";
 
 const args = process.argv.slice(2);
 function option(name, fallback = null) {
@@ -12,14 +13,17 @@ function option(name, fallback = null) {
 }
 const base = new URL(option("--origin", "http://127.0.0.1:18445"));
 if (!((base.protocol === "http:" && base.hostname === "127.0.0.1") ||
-      (base.protocol === "https:" && base.hostname.endsWith(".ts.net"))) ||
+      base.protocol === "https:") ||
     base.pathname !== "/" || base.search || base.hash || base.username || base.password) {
   throw new Error("Invalid test origin");
 }
 const origin = base.origin;
 const headers = { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" };
+let login;
+function sessionCookie() { return login ??= loginForChecks(origin); }
 async function api(path, method = "GET", timeout = 15000) {
-  const result = await fetch(origin + path, { method, headers, redirect: "error",
+  const cookie = await sessionCookie();
+  const result = await fetch(origin + path, { method, headers: { ...headers, cookie }, redirect: "error",
     ...(method === "POST" ? { body: "{}" } : {}), signal: AbortSignal.timeout(timeout) });
   if (!result.ok) throw new Error(path + " returned " + result.status);
   return result.json();
@@ -36,13 +40,14 @@ function frame(opcode, payload = Buffer.alloc(0)) {
   for (let i = 0; i < data.length; i++) encoded[i] = data[i] ^ mask[i % 4];
   return Buffer.concat([header, mask, encoded]);
 }
-function connect() {
+async function connect() {
+  const cookie = await sessionCookie();
   return new Promise((resolve, reject) => {
     const key = randomBytes(16).toString("base64");
     const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     const sendRequest = base.protocol === "https:" ? httpsRequest : httpRequest;
     const request = sendRequest({ hostname: base.hostname, port: base.port || undefined,
-      path: "/api/v1/asr/stream/qwen3-asr-0.6b-vllm", headers: { origin, connection: "Upgrade",
+      path: "/api/v1/asr/stream/qwen3-asr-0.6b-vllm", headers: { origin, cookie, connection: "Upgrade",
         upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": key } });
     request.setTimeout(180000, () => request.destroy(new Error("Handshake timeout")));
     request.once("response", response => { response.resume(); reject(new Error("Upgrade returned " + response.statusCode)); });
