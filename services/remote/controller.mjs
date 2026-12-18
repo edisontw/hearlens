@@ -67,7 +67,7 @@ function servePage(request, response, mode, path, origin) {
 }
 gateway = createGateway({ config, getAuthConfig: () => readConfig(configPath), isEnabled: () => manager.state === "running",
   getStatus: status, start, stop, servePage, getSettings: () => readSettings(settingsPath),
-  saveSettings: language => writeSettings(settingsPath, language), onActivity: () => { lastActivity = Date.now(); } });
+  saveSettings: (language, mode) => writeSettings(settingsPath, language, mode), onActivity: () => { lastActivity = Date.now(); } });
 const idleTimer = setInterval(() => {
   if (shouldStopForIdle({ state: manager.state, activeStreams: gateway.activeStreams, lastActivity })) {
     log("idle_stop");

@@ -19,7 +19,7 @@
     <header>
       <p class="eyebrow">私人遠端控制</p>
       <h1>HearLens</h1>
-      <p class="intro">使用 Edison Qwen3-ASR-0.6B 即時字幕</p>
+      <p class="intro" id="mode-description">使用 Edison Qwen3-ASR-0.6B 即時串流</p>
     </header>
     <section id="login-panel" class="panel" aria-labelledby="login-title">
       <h2 id="login-title">登入 HearLens</h2>
@@ -56,6 +56,11 @@
     <section class="panel" aria-labelledby="settings-title">
       <h2 id="settings-title">字幕設定</h2>
       <form id="settings-form">
+        <label for="caption-mode">字幕模型</label>
+        <select id="caption-mode">
+          <option value="live">Qwen3-ASR 0.6B · 即時串流</option>
+          <option value="quality">Qwen3-ASR 1.7B Q8 · 分段辨識</option>
+        </select>
         <label for="language">字幕語言</label>
         <select id="language">
           <option value="zh">中文</option>
@@ -75,6 +80,12 @@
       <p id="empty" class="muted">開始字幕後，內容會顯示在這裡。</p>
     </section>
     </div>
+    <section class="panel" aria-labelledby="diagnostics-title">
+      <h2 id="diagnostics-title">字幕診斷</h2>
+      <p class="muted">顯示本頁最近的延遲與中斷代碼，重新整理後清除。</p>
+      <p id="latency-summary" class="message">尚無延遲資料。</p>
+      <pre id="diagnostics" class="captions"></pre>
+    </section>
     <footer>音訊只傳送至私人 HearLens 服務。字幕僅暫存於目前頁面，關閉服務或頁面後清除。</footer>
   </main>
 </body>

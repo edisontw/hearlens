@@ -1,6 +1,6 @@
 import { captureAudioConstraints } from "./capture-profile.mjs?v=20261129-edison-input-vad1";
 import { createEdisonAudioPipeline } from "./edison-audio-pipeline.mjs?v=20261129-edison-input-vad1";
-import { resampleLinear, validateEdisonLocalEndpoint } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
+import { resampleLinear, validateEdisonLocalEndpoint, validateEdisonGatewayEndpoint } from "./edison-local-asr.mjs?v=20261129-edison-input-vad1";
 
 const MODEL_ID = "qwen3-asr-0.6b-vllm";
 const SAMPLE_RATE = 16_000;
@@ -45,16 +45,8 @@ async function fetchJson(url, options = {}, timeoutMs = 15_000, fetchImpl = fetc
 }
 
 export function validateEdisonQwenStreamEndpoint(endpoint, pageUrl, sameOrigin = false, allowedOrigin = null) {
-  if (!sameOrigin) return validateEdisonLocalEndpoint(endpoint, pageUrl);
-  const page = new URL(pageUrl);
-  const target = new URL(endpoint);
-  const privateHttps = page.protocol === "https:" && allowedOrigin === page.origin;
-  const localPreview = page.protocol === "http:" && page.hostname === "127.0.0.1" && page.port === "18445";
-  if ((!privateHttps && !localPreview) || target.origin !== page.origin || target.username ||
-      target.password || target.pathname !== "/" || target.search || target.hash) {
-    throw new Error("Qwen 遠端串流必須使用 HearLens 私人服務的同一來源。");
-  }
-  return target.origin;
+  return sameOrigin ? validateEdisonGatewayEndpoint(endpoint, pageUrl, allowedOrigin) :
+    validateEdisonLocalEndpoint(endpoint, pageUrl);
 }
 
 export async function ensureQwenVllmLoaded({ endpoint, fetchImpl = fetch, signal,
@@ -208,14 +200,18 @@ export class EdisonQwen3StreamProvider {
         if (this.active) this.fail(error, "qwen-stream-socket");
       };
       socket.onclose = event => {
+        const code = Number.isInteger(event.code) ? event.code : 1006;
         if (this.socket === socket) this.socket = null;
         if (!this.active && this.startedReject) {
           this.startedReject(new Error(event.code === 1008
             ? "Edison 拒絕此瀏覽器來源；請檢查本機 HearLens origin 設定。"
-            : "Edison Qwen 串流未能啟動。"));
-        } else if (this.active && !this.stopping && event.code !== 1000) {
-          this.fail(new Error("Edison Qwen 串流連線中斷；音訊未轉送雲端。"), "qwen-stream-closed");
+            : "Edison Qwen 串流未能啟動（WebSocket " + code + "）。"));
+        } else if (this.active && !this.stopping) {
+          const reason = code === 1006 ? "網路或服務連線中斷" : code === 1008 ? "服務拒絕連線" : "服務已關閉連線";
+          void this.fail(new Error("Qwen 串流已停止，" + reason + "（WebSocket " + code + "）。"),
+            "qwen-stream-closed-" + code);
         }
+        this.finalResolve?.({ closed: true, code });
       };
       await started;
       this.startedResolve = null;
@@ -273,9 +269,13 @@ export class EdisonQwen3StreamProvider {
       this.zeroGainNode.gain.value = 0;
       this.audioPipeline = createEdisonAudioPipeline({ inputMode: this.inputMode,
         inputGain: this.inputGain, normalizationConfig: this.normalizationConfig });
+      if (this.socket !== socket || socket.readyState !== this.WebSocketImpl.OPEN) {
+        throw new Error("Qwen 串流在啟動收音前已關閉。");
+      }
       this.sourceNode.connect(this.processorNode);
       this.processorNode.connect(this.zeroGainNode);
       this.zeroGainNode.connect(context.destination);
+      this.captureStartedAt = Date.now();
       this.active = true;
       for (const track of stream.getTracks()) track.addEventListener("ended", () => {
         if (this.active && !this.stopping) this.fail(new Error("本機麥克風已中斷，Qwen 串流已停止。"), "microphone-ended");
@@ -305,7 +305,10 @@ export class EdisonQwen3StreamProvider {
     if (message.type === "partial") {
       const text = livePreview(String(message.text || ""));
       this.lastPartial = text;
-      this.onPartial({ providerId: this.id, text, timestamp: Date.now() });
+      const audioSeconds = Number(message.timings?.audio_seconds);
+      const latencyMs = Number.isFinite(audioSeconds) && this.captureStartedAt
+        ? Math.max(0, Math.round(Date.now() - this.captureStartedAt - audioSeconds * 1000)) : null;
+      this.onPartial({ providerId: this.id, text, timestamp: Date.now(), latencyMs });
       return;
     }
     if (message.type === "final") {
@@ -390,13 +393,22 @@ export class EdisonQwen3StreamProvider {
     this.buffer = new Float32Array();
     const socket = this.socket;
     if (socket && socket.readyState === this.WebSocketImpl.OPEN) {
+      let timer;
       const final = new Promise(resolve => {
         this.finalResolve = resolve;
-        setTimeout(() => resolve({ timeout: true }), 120_000);
+        timer = setTimeout(() => resolve({ timeout: true }), 120_000);
       });
       socket.send(JSON.stringify({ op: "stop" }));
-      await final;
+      const result = await final;
+      clearTimeout(timer);
       this.finalResolve = null;
+      if (result?.closed || result?.timeout || result?.error) {
+        this.closeSocket(true);
+        await this.releaseCapture();
+        this.stopping = false;
+        throw new Error(result?.closed ? "Qwen 串流在完成字幕前已關閉（WebSocket " + result.code + "）。" :
+          result?.timeout ? "等待 Qwen 完成字幕逾時。" : "Qwen 無法完成字幕。");
+      }
     }
     this.closeSocket(false);
     await this.releaseCapture();

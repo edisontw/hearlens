@@ -50,15 +50,20 @@ class DevTools {
 }
 
 const password = "synthetic fixture password 123";
-let config = { password: await createPasswordRecord(password) }, state = "stopped", languageMode = "zh", gateway;
+let config = { password: await createPasswordRecord(password) }, state = "stopped", languageMode = "zh", captionMode = "live", saving = false, gateway;
 const server = createServer((req, res) => void gateway.handleHttp(req, res, "local"));
 await new Promise(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
 const port = server.address().port, origin = "http://127.0.0.1:" + port;
 config.controlPort = port - 2;
 gateway = createGateway({ config, getAuthConfig: async () => config,
   isEnabled: () => state === "running",
-  getSettings: async () => ({ languageMode }),
-  saveSettings: async value => { languageMode = value; return { languageMode }; },
+  getSettings: async () => ({ languageMode, captionMode }),
+  saveSettings: async (value, mode) => {
+    saving = true;
+    await sleep(400);
+    languageMode = value; captionMode = mode; saving = false;
+    return { languageMode, captionMode };
+  },
   getStatus: async () => ({ state, dependencies: { modelAvailable: true, gpu: { available: true, name: "Fixture GPU" } } }),
   start: async () => { state = "running"; return { state }; },
   stop: async () => { state = "stopped"; gateway.closeConnections(); return { state }; },
@@ -98,14 +103,19 @@ try {
   await until(async () => (await text("login-message"))?.includes("密碼錯誤"), 15000, "invalid password");
   await login(password);
   await until(async () => await visible("protected"), 15000, "login");
-  await evaluate("document.getElementById('language').value='en';document.getElementById('settings-password').value='wrong';document.getElementById('settings-form').requestSubmit()");
+  await evaluate("document.getElementById('language').value='en';document.getElementById('caption-mode').value='quality';document.getElementById('settings-password').value='wrong';document.getElementById('settings-form').requestSubmit()");
   await until(async () => (await text("settings-message"))?.includes("密碼錯誤"), 15000, "settings rejection");
   if (languageMode !== "zh") throw new Error("Settings changed without password.");
   await evaluate("document.getElementById('settings-password').value=" + JSON.stringify(password) + ";document.getElementById('settings-form').requestSubmit()");
-  await until(() => languageMode === "en", 15000, "settings confirmation");
+  await until(() => languageMode === "en" && captionMode === "quality", 15000, "settings confirmation");
   await click("enable");
   await until(async () => state === "running" && (await text("service")) === "已啟用" &&
     await evaluate("!document.getElementById('shutdown').disabled"), 15000, "start");
+  await evaluate("document.getElementById('caption-mode').value='live';document.getElementById('settings-password').value=" +
+    JSON.stringify(password) + ";document.getElementById('settings-form').requestSubmit()");
+  await until(() => saving, 15000, "settings in flight");
+  if (await evaluate("!document.getElementById('listen').disabled")) throw new Error("Caption start allowed during settings save.");
+  await until(() => !saving && captionMode === "live", 15000, "settings completion");
   await click("shutdown");
   await until(async () => state === "stopped" && (await text("service")) === "已關閉", 15000, "stop");
   await devtools.call("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });

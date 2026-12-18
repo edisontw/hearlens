@@ -64,11 +64,11 @@ test("controller persists settings only after password confirmation", async () =
     const login = await api("/api/auth/login", null, { password });
     assert.equal(login.status, 200);
     const cookie = login.headers.get("set-cookie").split(";")[0];
-    assert.deepEqual(await (await api("/api/control/settings", cookie)).json(), { languageMode: "zh" });
+    assert.deepEqual(await (await api("/api/control/settings", cookie)).json(), { languageMode: "zh", captionMode: "live" });
     assert.equal((await api("/api/control/settings", cookie, { languageMode: "en", password: "wrong" })).status, 401);
-    assert.equal((await api("/api/control/settings", cookie, { languageMode: "en", password })).status, 200);
+    assert.equal((await api("/api/control/settings", cookie, { languageMode: "en", captionMode: "quality", password })).status, 200);
     const saved = JSON.parse(await readFile(join(directory, "settings.json"), "utf8"));
-    assert.deepEqual(saved, { languageMode: "en" });
+    assert.deepEqual(saved, { languageMode: "en", captionMode: "quality" });
   } finally {
     if (child && child.exitCode === null) {
       if (identified) await control("shutdown").catch(() => {});

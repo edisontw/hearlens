@@ -63,6 +63,7 @@ export async function inspectDependencies(config, startEdison = false) {
     [status, gpu] = await Promise.all([getJson("/api/v1/asr/status"), getJson("/v1/system/gpu")]);
   } catch { throw new Error("無法確認 Edison ASR 或 GPU 狀態。"); }
   const model = status.models?.find(item => item.id === modelId);
+  const quality = status.models?.find(item => item.id === "qwen3-asr-1.7b-q8");
   if (!model?.available || gpu.available === false || !gpu.name) {
     throw new Error("Qwen3-ASR-0.6B 或 GPU 尚未就緒。");
   }
@@ -70,6 +71,8 @@ export async function inspectDependencies(config, startEdison = false) {
     edison: "ok", build: health.build?.source_commit_sha ?? null,
     model: modelId, modelAvailable: true, modelLoaded: status.qwen3_vllm?.loaded === true &&
       status.qwen3_vllm?.model_id === modelId,
+    qualityModelAvailable: quality?.available === true,
+    qualityModelLoaded: status.active_model_id === "qwen3-asr-1.7b-q8" && ["available", "busy"].includes(status.status),
     gpu: { available: true, name: String(gpu.name).slice(0, 120), totalMiB: Number.isFinite(gpu.total_mb) ? gpu.total_mb : null, usedMiB: Number.isFinite(gpu.used_mb) ? gpu.used_mb : null, freeMiB: Number.isFinite(gpu.free_mb) ? gpu.free_mb : null, utilizationPct: Number.isFinite(gpu.utilization_pct) ? gpu.utilization_pct : null },
     queueActive: health.queue?.active ?? null,
   };
