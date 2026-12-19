@@ -54,8 +54,9 @@ async function renderPrivatePage(raw, origin) {
 }
 // The running controller can retain its original page until the owner opts in.
 const legacyAssets = new Map([
-  ["/", "apps/web/remote/index.html"],
-  ...["app.mjs", "diagnostics.mjs", "style.css", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
+  ["/", "services/remote/private-ui/legacy.html"],
+  ["/remote/app.mjs", "services/remote/private-ui/legacy-app.mjs"],
+  ...["diagnostics.mjs", "style.css", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
     .map(name => ["/remote/" + name, "apps/web/remote/" + name]),
   ...["edison-qwen3-stream.mjs", "edison-qwen-capture-worklet.mjs", "capture-profile.mjs",
     "edison-audio-pipeline.mjs", "edison-local-asr.mjs", "adaptive-vad.mjs", "input-audio.mjs"]
