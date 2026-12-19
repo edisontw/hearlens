@@ -43,7 +43,8 @@ const manager = new ServiceManager({
   onChange: state => {
     log("state=" + state.state);
     if (state.state === "running") lastActivity = Date.now();
-    if (["stopping", "stopped", "recovering", "error"].includes(state.state)) gateway?.closeConnections();
+    if (["stopping", "stopped"].includes(state.state)) gateway?.closeConnections({ preserveOwnedModel: true });
+    if (["recovering", "error"].includes(state.state)) gateway?.closeConnections();
   },
 });
 async function status() {
@@ -54,7 +55,7 @@ async function status() {
   return { state: state.state, enabled: state.enabled, error: state.error, dependencies, dependencyError };
 }
 async function stop() {
-  gateway?.closeConnections();
+  gateway?.closeConnections({ preserveOwnedModel: true });
   const state = await manager.stop();
   return { state: state.state, enabled: false };
 }

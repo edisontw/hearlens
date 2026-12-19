@@ -121,6 +121,7 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
   const remotePort = config.controlPort + 3;
   const streams = new Set();
   const pending = new Set();
+  let ownedModel = null, unloadingModel = false, closingService = false;
   async function refreshAccess() {
     const current = await getAuthConfig();
     const next = remoteSettings(current);
@@ -141,13 +142,45 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
   function authorize(request, mode, extra = {}) {
     return authorizeBrowser(request, { mode, remote, localPort, controlPort: config.controlPort, ...extra });
   }
-  function closeConnections() {
+  function closeConnections({ preserveOwnedModel = false } = {}) {
+    if (!preserveOwnedModel) ownedModel = null;
     for (const controller of pending) controller.abort();
     for (const entry of streams) {
       entry.request?.destroy();
       entry.upstream?.destroy();
       entry.client.destroy();
     }
+  }
+  async function releaseOwnedModel(modelId) {
+    if (unloadingModel || streams.size || pending.size)
+      return { status: 409, body: { error: "HearLens 或模型工作仍在執行，未卸載。" } };
+    if (!ownedModel || ownedModel.modelId !== modelId)
+      return { status: 409, body: { error: "目前模型無本機 HearLens 所有權，未卸載。" } };
+    const owner = ownedModel;
+    unloadingModel = true;
+    const controller = new AbortController();
+    pending.add(controller);
+    try {
+      const result = await fetch(upstreamUrl + "/api/v1/hearlens/asr/models/" + owner.modelId + "/unload", {
+        method: "POST", body: "{}", redirect: "error",
+        headers: { origin: target.origin, "content-type": "application/json", "x-hearlens-asr-owner": owner.token },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]) });
+      if (!result.ok) {
+        if (result.status === 409) return { status: 409, body: { error: "模型忙碌、型號不符或所有權無法確認，未卸載。" } };
+        ownedModel = null;
+        return { status: 503, body: { error: "Edison 無法確認安全卸載。" } };
+      }
+      const data = await result.json();
+      if (data.state !== "unloaded" || data.model_id !== owner.modelId) {
+        ownedModel = null;
+        return { status: 503, body: { error: "Edison 無法確認安全卸載。" } };
+      }
+      if (ownedModel === owner) ownedModel = null;
+      return { status: 200, body: { state: "unloaded", modelId: owner.modelId } };
+    } catch {
+      ownedModel = null;
+      return { status: 503, body: { error: "Edison 無法確認安全卸載。" } };
+    } finally { pending.delete(controller); unloadingModel = false; onActivity(); }
   }
   async function handleHttp(request, response, mode) {
     const path = request.url || "";
@@ -166,7 +199,11 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
     const origin = expectedOrigin(mode);
     const session = sessions.lookup(request, mode, origin);
     if (path === "/api/auth/session" && request.method === "GET")
-      return json(response, 200, { configured: sessions.configured, authenticated: Boolean(session) });
+      return json(response, 200, { configured: sessions.configured, authenticated: Boolean(session),
+        ...(mode === "local" && session ? {
+          localModelUnload: ownedModel ? "available" : "unavailable",
+          ...(ownedModel ? { localModelUnloadId: ownedModel.modelId } : {}),
+        } : {}) });
     if (path === "/api/auth/login" && request.method === "POST") {
       let body;
       try {
@@ -197,6 +234,23 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       return json(response, 200, { authenticated: false });
     }
     onActivity();
+    if (closingService && request.method === "POST")
+      return json(response, 409, { error: "HearLens 正在關閉，請稍後重試。" });
+    if (path === "/api/control/unload-model" && request.method === "POST") {
+      if (mode !== "local") return json(response, 404, { error: "Not found" });
+      let body;
+      try {
+        if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] || "")) throw new Error("body");
+        body = await smallJson(request);
+        if (!body || Array.isArray(body) || Object.keys(body).length !== 1 ||
+            ![model, qualityModel].includes(body.modelId)) throw new Error("body");
+      } catch { return json(response, 400, { error: "模型識別碼無效。" }); }
+      if (closingService) return json(response, 409, { error: "HearLens 正在關閉。" });
+      const result = await releaseOwnedModel(body.modelId);
+      return json(response, result.status, result.body);
+    }
+    if (unloadingModel && [batchPath, loadPath, qualityLoadPath].includes(path))
+      return json(response, 409, { error: "模型正在卸載，請稍後重試。" });
     if (path === "/api/control/settings" && request.method === "GET") {
       try { return json(response, 200, await getSettings()); }
       catch { return json(response, 503, { error: "無法讀取字幕設定。" }); }
@@ -229,8 +283,24 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
     if ((path === "/api/control/start" || path === "/api/control/stop") && request.method === "POST") {
       try {
         try { await emptyObject(request); } catch { return json(response, 400, { error: "Invalid request" }); }
-        const result = path.endsWith("/start") ? await start() : await stop();
-        return json(response, 200, result);
+        if (closingService || unloadingModel) return json(response, 409, { error: "HearLens 正在關閉或卸載模型。" });
+        if (path.endsWith("/start")) return json(response, 200, await start());
+        closingService = true;
+        try {
+          const result = await stop();
+          let modelUnload = { state: mode === "local" ? "not_owned" : "local_only" };
+          if (mode === "local" && ownedModel) {
+            // Closing aborts this gateway's streams and pending requests.
+            for (let i = 0; i < 40 && (streams.size || pending.size); i++)
+              await new Promise(resolve => setTimeout(resolve, 50));
+            if (ownedModel) {
+              const release = await releaseOwnedModel(ownedModel.modelId);
+              modelUnload = release.status === 200 ? { state: "unloaded" } :
+                { state: release.status === 409 ? "busy_or_unverified" : "failed", error: release.body.error };
+            }
+          }
+          return json(response, 200, { ...result, modelUnload });
+        } finally { closingService = false; }
       } catch (error) { return json(response, 503, { error: error.message || "服務操作失敗。" }); }
     }
     if (path === batchPath && request.method === "POST") {
@@ -238,7 +308,7 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       let form;
       try { form = await prepareBatchRequest(request); }
       catch (error) { return json(response, error.status || 400, { error: "分段音訊格式或大小無效。" }); }
-      if (!isEnabled()) return json(response, 409, { error: "HearLens 服務已關閉。" });
+      if (!isEnabled() || unloadingModel || closingService) return json(response, 409, { error: "HearLens 已關閉或模型正在卸載。" });
       const controller = new AbortController();
       pending.add(controller);
       const cancel = () => { if (!response.writableEnded) controller.abort(); };
@@ -252,9 +322,10 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
             health?.capabilities?.transient_transcription?.purged_before_response !== true) {
           return json(response, 503, { error: "Edison 未提供暫存清理保證，分段字幕未傳送。" });
         }
-        if (!isEnabled() || controller.signal.aborted) return json(response, 409, { error: "HearLens 服務已關閉。" });
+        if (!isEnabled() || closingService || controller.signal.aborted) return json(response, 409, { error: "HearLens 服務已關閉。" });
         const result = await fetch(upstreamUrl + batchPath, { method: "POST", body: form,
-          headers: { origin: target.origin, accept: "application/json" }, redirect: "error",
+          headers: { origin: target.origin, accept: "application/json",
+            ...(mode === "local" && ownedModel?.modelId === qualityModel ? { "x-hearlens-asr-owner": ownedModel.token } : {}) }, redirect: "error",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]) });
         if (!result.ok) return json(response, result.status === 401 || result.status === 403 ? 502 : result.status,
           { error: "Edison 分段辨識失敗（HTTP " + result.status + "），請確認 GPU 狀態。" });
@@ -291,13 +362,19 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
     if (request.method === "POST") {
       try { await emptyObject(request); } catch { return json(response, 400, { error: "Invalid request" }); }
     }
+    if (request.method === "POST" && (unloadingModel || closingService))
+      return json(response, 409, { error: "模型正在卸載，請稍後重試。" });
     const controller = new AbortController();
     pending.add(controller);
     const cancel = () => { if (!response.writableEnded) controller.abort(); };
     response.once("close", cancel);
     try {
-      const targetPath = path === "/health" ? "/api/v1/health" : path;
-      const headers = { origin: target.origin, accept: "application/json" };
+      const scopedModel = mode === "local" && request.method === "POST" ?
+        (path === loadPath ? model : path === qualityLoadPath ? qualityModel : null) : null;
+      const targetPath = scopedModel ? "/api/v1/hearlens/asr/models/" + scopedModel + "/load" :
+        path === "/health" ? "/api/v1/health" : path;
+      const headers = { origin: target.origin, accept: "application/json",
+        ...(scopedModel && ownedModel?.modelId === scopedModel ? { "x-hearlens-asr-owner": ownedModel.token } : {}) };
       if (request.method === "POST") headers["content-type"] = "application/json";
       const result = await fetch(upstreamUrl + targetPath, { method: request.method, headers,
         ...(request.method === "POST" ? { body: "{}" } : {}),
@@ -310,6 +387,15 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
       const length = Number(result.headers.get("content-length") || 0);
       if (length > 2 * 1024 * 1024) throw new Error("response");
       const data = await result.json();
+      if (scopedModel) {
+        if (controller.signal.aborted || data.model_id !== scopedModel ||
+            !["owned", "shared"].includes(data.state)) throw new Error("ownership");
+        if (data.state === "owned") {
+          if (typeof data.owner_token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(data.owner_token)) throw new Error("ownership");
+          ownedModel = { modelId: scopedModel, token: data.owner_token };
+        } else ownedModel = null;
+        return json(response, 200, { state: "available" });
+      }
       return json(response, 200, safeResult(path, data));
     } catch { return json(response, 503, { error: "Edison ASR 連線失敗。" }); }
     finally { pending.delete(controller); response.off("close", cancel); }
@@ -324,7 +410,7 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
         String(request.headers.upgrade).toLowerCase() !== "websocket" ||
         request.headers["sec-websocket-version"] !== "13" ||
         typeof key !== "string" || !/^[A-Za-z0-9+/]{22}==$/.test(key)) return rejectUpgrade(client, 400);
-    if (!isEnabled()) return rejectUpgrade(client, 409);
+    if (!isEnabled() || unloadingModel || closingService) return rejectUpgrade(client, 409);
     if (streams.size >= 2) return rejectUpgrade(client, 429);
     onActivity();
     const entry = { client, request: null, upstream: null, session: session.token };
@@ -342,6 +428,7 @@ export function createGateway({ config, getAuthConfig = async () => config, isEn
     client.on("error", () => client.destroy());
     const proxy = httpRequest({ hostname: target.hostname, port: Number(target.port || 80), path: streamPath, method: "GET",
       headers: { host: target.host, origin: target.origin, connection: "Upgrade",
+        ...(mode === "local" && ownedModel?.modelId === model ? { "x-hearlens-asr-owner": ownedModel.token } : {}),
         upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": key } });
     entry.request = proxy;
     proxy.setTimeout(180000, () => proxy.destroy(new Error("timeout")));

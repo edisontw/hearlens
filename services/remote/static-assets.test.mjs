@@ -95,3 +95,18 @@ test("private gateway files stay outside the public Pages directory", async () =
     await assert.rejects(access(new URL("../../apps/web/remote/" + name, import.meta.url)), { code: "ENOENT" });
   }
 });
+test("legacy caption assets use the private implementation through existing routes", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const [route, file] of [
+    ["/remote/app.mjs", "./private-ui/legacy-app.mjs"],
+    ["/stt/providers/capture-profile.mjs", "./private-ui/providers/capture-profile.mjs"],
+    ["/stt/providers/edison-audio-pipeline.mjs", "./private-ui/providers/edison-audio-pipeline.mjs"],
+    ["/stt/providers/edison-local-asr.mjs", "./private-ui/providers/edison-local-asr.mjs"],
+  ]) {
+    const res = response();
+    assert.equal(await serveLegacyRemoteAsset({ method: "GET" }, res, route, "http://127.0.0.1:18445"), true);
+    assert.equal(res.body.toString(), await readFile(new URL(file, import.meta.url), "utf8"));
+    assert.match(res.headers["content-security-policy"], /default-src 'none'/);
+  }
+  assert.equal(await serveLegacyRemoteAsset({ method: "GET" }, response(), "/private-ui/legacy-app.mjs", "http://127.0.0.1:18445"), false);
+});

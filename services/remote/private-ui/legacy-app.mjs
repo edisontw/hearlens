@@ -1,5 +1,6 @@
 import { EdisonQwen3StreamProvider } from "../stt/providers/edison-qwen3-stream.mjs";
-import { EdisonLocalAsrProvider } from "../stt/providers/edison-local-asr.mjs";
+import { EdisonLocalAsrProvider } from "../stt/providers/edison-local-asr.mjs?v=20261219-android-q8-sentence1";
+import { CAPTURE_MODES, isAndroidPlatform } from "../stt/providers/capture-profile.mjs";
 import { CaptionDiagnostics } from "./diagnostics.mjs";
 
 const element = id => document.getElementById(id);
@@ -9,13 +10,12 @@ const ui = Object.fromEntries(["connection", "service", "model", "gpu", "retry",
 const stateNames = { stopped: "已關閉", starting: "啟用中", running: "已啟用",
   stopping: "關閉中", recovering: "復原中", error: "異常" };
 let status = null, connected = false, busy = false, provider = null, authenticated = false, settingsSaving = false;
+let localUnloadControl = null, unloadingModel = false, asrStatus = null;
 const loginPanel = element("login-panel"), loginForm = element("login-form"), passwordInput = element("password");
 const loginButton = element("login"), loginMessage = element("login-message"), protectedPanel = element("protected");
 const settingsForm = element("settings-form"), languageInput = element("language");
 const settingsPassword = element("settings-password"), settingsMessage = element("settings-message");
 let languageMode = "zh", captionMode = "live", activeMode = null;
-let activeBackground = false;
-const backgroundInput = element("background-listening");
 const modeInput = element("caption-mode");
 const diagnostics = new CaptionDiagnostics();
 const eventNames = { start: "開始", caption: "字幕延遲", interruption: "中斷", stop: "停止", visibility: "頁面狀態" };
@@ -60,13 +60,14 @@ async function request(path, method = "GET", timeout = 15000, body = {}) {
 }
 
 function setAuthenticated(value) {
+  if (!value) configureLocalUnload(null);
   if (authenticated && !value) {
     discardCapture();
     forgetCaptions();
     status = null;
+    asrStatus = null;
     connected = false;
     settingsPassword.value = "";
-    backgroundInput.checked = false;
     languageMode = "zh";
     captionMode = "live";
     activeMode = null;
@@ -91,6 +92,49 @@ async function loadSettings() {
   } catch (error) { settingsMessage.textContent = error.message; }
 }
 
+function configureLocalUnload(capability, modelId = null) {
+  if (!authenticated || !["available", "unavailable"].includes(capability)) {
+    localUnloadControl?.container.remove();
+    localUnloadControl = null;
+    return;
+  }
+  if (!localUnloadControl) {
+    const container = document.createElement("div");
+    const button = document.createElement("button");
+    const message = document.createElement("p");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = "卸載 HearLens 模型";
+    message.className = "muted";
+    message.setAttribute("role", "status");
+    container.append(button, message);
+    element("controls-title").parentElement.append(container);
+    localUnloadControl = { container, button, message, available: false, modelId: null };
+    button.addEventListener("click", async () => {
+      if (!localUnloadControl?.available || !ownedModelLoaded() || unloadBusy() || unloadingModel || captionState !== "idle") return;
+      unloadingModel = true;
+      message.textContent = "正在要求安全卸載模型。";
+      render();
+      try {
+        await request("/api/control/unload-model", "POST", 120000, {
+          modelId: localUnloadControl.modelId || (captionMode === "quality" ? "qwen3-asr-1.7b-q8" : "qwen3-asr-0.6b-vllm"),
+        });
+        if (statusRequest) await statusRequest;
+        await refresh();
+        message.textContent = "模型已卸載，HearLens 服務狀態維持不變。";
+      } catch (error) { message.textContent = error.message; }
+      finally { unloadingModel = false; render(); }
+    });
+  }
+  const wasAvailable = localUnloadControl.available;
+  localUnloadControl.available = capability === "available";
+  localUnloadControl.modelId = ["qwen3-asr-1.7b-q8", "qwen3-asr-0.6b-vllm"].includes(modelId) ? modelId : null;
+  if (!localUnloadControl.available && (wasAvailable || !localUnloadControl.message.textContent))
+    localUnloadControl.message.textContent = "目前沒有可由此控制程式安全卸載的模型。";
+  else if (localUnloadControl.available && !wasAvailable) localUnloadControl.message.textContent = "";
+  render();
+}
+
 async function checkSession() {
   try {
     const session = await request("/api/auth/session");
@@ -99,6 +143,7 @@ async function checkSession() {
     else if (!session.authenticated) loginMessage.textContent = "輸入密碼後即可操作服務。";
     const wasAuthenticated = authenticated;
     setAuthenticated(session.authenticated);
+    configureLocalUnload(session.authenticated ? session.localModelUnload : null, session.localModelUnloadId);
     if (session.authenticated) {
       if (!wasAuthenticated) await loadSettings();
       await refresh();
@@ -110,6 +155,28 @@ async function checkSession() {
   }
 }
 
+function loadingModel() {
+  const qwen = asrStatus?.qwen3_vllm;
+  if (qwen?.state === "model_loading") return qwen.model_id === "qwen3-asr-0.6b-vllm" ? "Qwen 0.6B" : "其他 Qwen 模型";
+  if (asrStatus?.loading_model_id) return asrStatus.loading_model_id === "qwen3-asr-1.7b-q8" ? "Qwen 1.7B Q8" : "其他 ASR 模型";
+  return null;
+}
+
+function unloadBusy() {
+  return Boolean(captionState !== "idle" || loadingModel() || asrStatus?.status === "busy" || status?.activeStreams > 0 || status?.dependencies?.queueActive > 0 || (status?.state === "running" && !asrStatus));
+}
+function ownedModelLoaded() {
+  const deps = status?.dependencies;
+  if (!connected || !deps) return false;
+  return localUnloadControl?.modelId === "qwen3-asr-1.7b-q8" ? deps.qualityModelLoaded === true :
+    localUnloadControl?.modelId === "qwen3-asr-0.6b-vllm" && deps.modelLoaded === true;
+}
+function competingModel(mode) {
+  const deps = status?.dependencies;
+  if (!connected || !deps) return null;
+  if (mode === "quality") return !deps.qualityModelLoaded && deps.modelLoaded ? "Qwen 0.6B" : null;
+  return !deps.modelLoaded && deps.qualityModelLoaded ? "Qwen 1.7B Q8" : null;
+}
 function render() {
   const running = connected && status?.state === "running";
   const deps = status?.dependencies;
@@ -119,21 +186,43 @@ function render() {
   const loaded = quality ? deps?.qualityModelLoaded : deps?.modelLoaded;
   const available = quality ? deps?.qualityModelAvailable : deps?.modelAvailable;
   const modelName = quality ? "Qwen 1.7B Q8" : "Qwen 0.6B";
-  ui.model.textContent = !connected ? "無法查詢" : loaded ? modelName + " 已載入" :
-    available ? modelName + " 可載入" : "尚未就緒";
+  const blocker = competingModel(quality ? "quality" : "live");
+  const loading = loadingModel(), unknown = running && !asrStatus;
+  ui.model.textContent = !connected ? "無法查詢" : unknown ? "模型狀態無法確認" :
+    loading === modelName ? modelName + " 載入中" : loading ? modelName + " 等待 " + loading + " 載入完成" :
+    loaded ? modelName + (asrStatus?.status === "busy" && quality ? " 辨識中" : " 已載入") :
+    blocker ? modelName + " 等待 " + blocker + " 釋放" : available ? modelName + " 可載入" : "尚未就緒";
   element("mode-description").textContent = quality
     ? "使用 Edison Qwen3-ASR 1.7B Q8 分段辨識" : "使用 Edison Qwen3-ASR 0.6B 即時串流";
   const gpu = deps?.gpu;
   ui.gpu.textContent = !connected ? "無法查詢" : gpu?.available ?
     gpu.name + (gpu.freeMiB != null ? " · 可用 " + Math.round(gpu.freeMiB) + " MiB" : "") : "尚未就緒";
-  ui.retry.hidden = connected;
+  if (localUnloadControl) localUnloadControl.button.disabled = !localUnloadControl.available || !connected ||
+    !["running", "stopped"].includes(status?.state) || (!localUnloadControl.modelId && !running) ||
+    busy || settingsSaving || unloadingModel || !ownedModelLoaded() || unloadBusy() || captionState !== "idle";
+  if (localUnloadControl?.available && connected && status?.dependencies && !unloadingModel) {
+    const pendingMessage = "模型已釋放或狀態尚未同步，暫時無法卸載。";
+    const busyMessage = "字幕或模型正在使用、載入，或狀態尚未確認，暫時無法卸載。";
+    if (unloadBusy()) localUnloadControl.message.textContent = busyMessage;
+    else if (!ownedModelLoaded()) localUnloadControl.message.textContent = pendingMessage;
+    else if ([pendingMessage, busyMessage].includes(localUnloadControl.message.textContent)) localUnloadControl.message.textContent = "";
+  }
+  if (localUnloadControl && !localUnloadControl.available && !unloadingModel) {
+    const resident = deps?.qualityModelLoaded ? "Qwen 1.7B Q8" : deps?.modelLoaded ? "Qwen 0.6B" : null;
+    if (resident) localUnloadControl.message.textContent = resident + " 已載入，此控制程式未取得卸載權限。";
+    else if (!localUnloadControl.message.textContent.startsWith("模型已卸載"))
+      localUnloadControl.message.textContent = connected ? "目前沒有可由此控制程式安全卸載的模型。" : "無法確認模型狀態。";
+  }
+  ui.retry.hidden = connected && !unknown;
+  ui.retry.textContent = unknown ? "重新查詢模型狀態" : "重試連線";
   ui.enable.disabled = !connected || busy || running || ["starting", "stopping", "recovering"].includes(status?.state);
-  ui.listen.disabled = !running || busy || settingsSaving || captionState !== "idle";
-  backgroundInput.disabled = captionState !== "idle";
+  ui.listen.disabled = !running || busy || settingsSaving || unknown || Boolean(loading || blocker) || captionState !== "idle";
   ui["stop-listen"].disabled = captionState === "idle" || captionState === "stopping";
   ui.shutdown.disabled = !connected || busy || status?.state === "stopped";
-  ui.activity.textContent = activity || (running ? "服務已啟用，可開始字幕。" :
-    connected ? "服務已關閉，可隨時啟用。" : "請確認私人網路連線。");
+  const waitMessage = unknown ? "無法確認 Edison 模型狀態，請稍後重試。" :
+    loading ? loading + " 正在載入，請稍候。" : blocker ? blocker + " 目前已載入，請待 Edison 釋放後再開始字幕。" : "";
+  ui.activity.textContent = waitMessage && running && captionState === "idle" && !busy ? waitMessage :
+    activity || (running ? "服務已啟用，可開始字幕。" : connected ? "服務已關閉，可隨時啟用。" : "請確認私人網路連線。");
   const message = errorMessage || (connected ? status?.error || status?.dependencyError : "");
   ui.error.textContent = message || "";
   ui.error.hidden = !message;
@@ -184,7 +273,6 @@ function discardCapture() {
   provider = null;
   captionState = "idle";
   activeMode = null;
-  activeBackground = false;
   partial = "";
   if (current) void current.dispose().catch(() => {});
 }
@@ -196,6 +284,13 @@ async function refresh() {
     try {
       status = await request("/api/control/status");
       connected = true;
+      const [session, modelState] = await Promise.all([
+        request("/api/auth/session").catch(() => null),
+        status.state === "running" ? request("/api/v1/asr/status", "GET", 10000).catch(() => null) : null,
+      ]);
+      asrStatus = typeof modelState?.status === "string" && typeof modelState?.qwen3_vllm?.state === "string"
+        ? modelState : null;
+      if (session?.authenticated) configureLocalUnload(session.localModelUnload, session.localModelUnloadId);
     } catch (error) {
       if (error.status === 401) {
         setAuthenticated(false);
@@ -226,8 +321,16 @@ async function serviceAction(action) {
   }
   render();
   try {
-    await request("/api/control/" + action, "POST", 200000);
-    activity = action === "start" ? "服務已啟用，可開始字幕。" : "服務已關閉，可重新啟用。";
+    const result = await request("/api/control/" + action, "POST", 200000);
+    if (action === "start") activity = "服務已啟用，可開始字幕。";
+    else {
+      const cleanup = result.modelUnload;
+      activity = cleanup?.state === "unloaded" ? "HearLens 已關閉，專用模型已卸載。" :
+        cleanup?.state === "not_owned" ? "HearLens 已關閉，沒有此控制程式持有的模型可卸載。" :
+        cleanup?.state === "local_only" ? "HearLens 已關閉。模型卸載僅限本機私人入口。" :
+        cleanup?.error ? "HearLens 已關閉，模型未卸載。" + cleanup.error :
+        "HearLens 已關閉，模型卸載狀態尚未確認。";
+    }
   } catch (error) {
     errorMessage = error.message;
     activity = "";
@@ -238,19 +341,23 @@ async function serviceAction(action) {
 }
 
 function startCaptions() {
-  if (provider || busy || settingsSaving || !connected || status?.state !== "running") return;
+  if (provider || busy || settingsSaving || !connected || status?.state !== "running" || !asrStatus || loadingModel() || competingModel(captionMode)) return;
   errorMessage = "";
   partial = "";
   captionState = "starting";
   activity = "正在啟動字幕，首次載入模型可能需要數分鐘。";
   activeMode = captionMode;
-  activeBackground = backgroundInput.checked === true;
   resetDiagnostics();
   record("start", { code: activeMode });
   const Provider = activeMode === "quality" ? EdisonLocalAsrProvider : EdisonQwen3StreamProvider;
+  const android = isAndroidPlatform({
+    userAgent: navigator.userAgent || "", platform: navigator.userAgentData?.platform || navigator.platform || "",
+  });
   const current = new Provider({
     endpoint: location.origin, sameOrigin: true, model: "qwen3-asr-1.7b-q8",
-    allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode, captureMode: "raw",
+    allowedOrigin: document.querySelector('meta[name="hearlens-origin"]')?.content, languageMode,
+    captureMode: android ? CAPTURE_MODES.VOICE : CAPTURE_MODES.RAW,
+    sentenceAware: activeMode === "quality" && android,
     onStatus: item => {
       if (provider !== current) return;
       if (item.state === "loading") activity = "正在載入 Qwen 模型，請保持頁面開啟。";
@@ -258,6 +365,7 @@ function startCaptions() {
       if (item.state === "listening") {
         captionState = "listening";
         activity = "正在接收麥克風音訊。";
+        void refresh();
       }
       render();
     },
@@ -323,7 +431,6 @@ async function stopCaptions() {
       provider = null;
       captionState = "idle";
       activeMode = null;
-      activeBackground = false;
       partial = "";
       record("stop", { code: "user-stop" });
       activity = "字幕已停止。";
@@ -341,9 +448,7 @@ loginForm.addEventListener("submit", async event => {
   loginMessage.textContent = "正在登入。";
   try {
     await request("/api/auth/login", "POST", 15000, { password });
-    setAuthenticated(true);
-    await loadSettings();
-    await refresh();
+    await checkSession();
   } catch (error) { loginMessage.textContent = error.message; }
   finally { loginButton.disabled = false; }
 });
@@ -389,26 +494,12 @@ window.addEventListener("offline", () => {
   render();
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    // Match the main page's opt-in background policy. Page navigation still stops capture.
-    if (provider && !activeBackground) {
-      record("interruption", { code: "page-hidden" });
-      discardCapture();
-      activity = "頁面已離開，字幕已停止。返回後可重新開始。";
-      render();
-    } else if (provider) {
-      record("visibility", { code: "background" });
-      activity = "已切換分頁，嘗試繼續字幕。";
-      render();
-    }
-  } else {
-    if (provider && activeBackground) {
-      record("visibility", { code: "foreground" });
-      activity = "已返回頁面，字幕維持執行。";
-      render();
-    }
-    void checkSession();
+  if (provider) {
+    record("visibility", { code: document.hidden ? "background" : "foreground" });
+    activity = document.hidden ? "已切換分頁，持續字幕中。" : "已返回頁面，字幕維持執行。";
+    render();
   }
+  if (!document.hidden) void checkSession();
 });
 window.addEventListener("pagehide", () => {
   if (provider) {
