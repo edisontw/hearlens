@@ -58,9 +58,10 @@ const legacyAssets = new Map([
   ["/remote/app.mjs", "services/remote/private-ui/legacy-app.mjs"],
   ...["diagnostics.mjs", "style.css", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"]
     .map(name => ["/remote/" + name, "apps/web/remote/" + name]),
-  ...["edison-qwen3-stream.mjs", "edison-qwen-capture-worklet.mjs", "capture-profile.mjs",
-    "edison-audio-pipeline.mjs", "edison-local-asr.mjs", "adaptive-vad.mjs", "input-audio.mjs"]
+  ...["edison-qwen3-stream.mjs", "edison-qwen-capture-worklet.mjs", "adaptive-vad.mjs", "input-audio.mjs"]
     .map(name => ["/stt/providers/" + name, "apps/web/stt/providers/" + name]),
+  ...["capture-profile.mjs", "edison-audio-pipeline.mjs", "edison-local-asr.mjs"]
+    .map(name => ["/stt/providers/" + name, "services/remote/private-ui/providers/" + name]),
 ]);
 export function selectRemoteAssetRenderer(config) {
   return config.sharedCaptionUi === true ? serveRemoteAsset : serveLegacyRemoteAsset;

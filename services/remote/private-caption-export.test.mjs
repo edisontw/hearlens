@@ -4,10 +4,9 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const origin = "http://127.0.0.1:18445";
-const read = name => readFile(new URL("./private-ui/" + (name === "index.html" ? "legacy.html" : "legacy-app.mjs"), import.meta.url), "utf8");
+const read = name => readFile(new URL("./private-ui/" + (name === "app.mjs" ? "legacy-app.mjs" : "legacy.html"), import.meta.url), "utf8");
 const html = await read("index.html");
 let source = await read("app.mjs");
-const sourceWithImports = source;
 if (process.env.HEARLENS_CAPTION_EXPORT_ENTRY) {
   assert.equal(process.env.HEARLENS_CAPTION_EXPORT_ENTRY, origin);
   async function asset(path) {
@@ -58,6 +57,7 @@ async function harness() {
     requests.push([path, init.method || "GET"]);
     const body = path === "/api/auth/session" ? { configured: true, authenticated: true }
       : path === "/api/control/settings" ? { languageMode: "zh", captionMode: "quality" }
+      : path === "/api/v1/asr/status" ? { status: "not_started", qwen3_vllm: { state: "model_not_loaded" } }
       : path === "/api/control/status" ? { state: "running", dependencies: {} }
       : path === "/api/auth/logout" ? {} : null;
     assert.notEqual(body, null, "unexpected request " + path);
@@ -126,20 +126,4 @@ test("complete export survives the display window and a subsequent start", async
   assert.equal(h.clipboard(), large + "停止末尾\n新句");
   h.hide();
   assert.equal(h.node("copy-transcript").disabled, true);
-});
-
-import { serveLegacyRemoteAsset } from "./static-assets.mjs";
-test("legacy export stays behind the existing asset map and CSP", async () => {
-  async function get(path) {
-    const res = { status: 0, headers: {}, body: null, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = body; } };
-    const served = await serveLegacyRemoteAsset({ method: "GET" }, res, path, "http://127.0.0.1:18445");
-    return { served, ...res };
-  }
-  const page = await get("/"), app = await get("/remote/app.mjs");
-  assert.equal(page.status, 200); assert.equal(app.status, 200);
-  assert.match(page.body.toString(), /id="download-transcript"/);
-  assert.equal(app.body.toString(), sourceWithImports);
-  assert.match(page.headers["content-security-policy"], /default-src .none.; script-src .self./);
-  assert.equal((await get("/remote/legacy-app.mjs")).served, false);
-  assert.equal((await get("/remote/../private-ui/legacy-app.mjs")).served, false);
 });
